@@ -4,7 +4,7 @@ Images are uint8 RGBA arrays (H, W, 4) with a binary alpha: 255 = opaque (hatche
 (background, never hatched). Transparent pixels are always stored as (0, 0, 0, 0), so a whole pixel can be
 compared as one value. `normalize` establishes this invariant and is applied whenever an image is stored.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
@@ -72,6 +72,8 @@ class ImageDocument:
     pixel_per_mm_original: float
     center: Optional[list] = None          # hatch centre (x, y) in image pixels; None: the middle of the image
     center_shape: Optional[tuple] = None   # (H, W) of the image the centre was set for
+    hatch_masks: list = field(default_factory=list)  # Clustering: core.hatch_masks dicts (never change the image)
+    puzzle: Optional[dict] = None  # Puzzler: {"mode", "pieces", "seed"} - the cut lines span the whole image
 
     def __post_init__(self):
         # normalize() copies, so edits can never leak into the restore state

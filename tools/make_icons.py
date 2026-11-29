@@ -552,6 +552,34 @@ def grid(crossed=False):
     return svg(*lines, eye(16.8, 18, 10.4, crossed))
 
 
+def clusters():
+    """Smart Hatching clusters: separate areas in their own colours, one cut in two by a dashed hatch mask."""
+    return svg(ellipse(6.5, 7, 4.6, 3.8, RED, INK, 1.3), circle(17.5, 6.5, 3.6, BLUE, INK, 1.3),
+               path("M 3 17 Q 3 13 8 13.5 L 21 14 Q 22 18.5 18 20.5 L 6 20.5 Q 3 20.5 3 17 Z", GREEN, INK, 1.3),
+               line([(12.5, 11.5), (12.5, 22.5)], MASK, 1.6, DASH))
+
+
+# --- Puzzler: a jigsaw piece (knob on top and right, a dent at the bottom) ---
+PIECE = ("M 0 3 L 4 3 C 3 0 9 0 8 3 L 12 3 L 12 7 C 15 6 15 12 12 11 L 12 15 L 8 15 C 9 12 3 12 4 15 "
+         "L 0 15 Z")  # 15 x 15 units
+PIECE_FILL = "#FFCC80"
+
+
+def piece(origin, scale=1.0, width=1.4):
+    return path(transform_path(PIECE, origin, scale), PIECE_FILL, BLACK, width)
+
+
+def puzzle_export():
+    d = "M 9.5 12.5 Q 12 6.2 18.2 5.4"  # out of the middle of the piece, as cut-export
+    return svg(piece((1.5, 5), 1.08), path(d, "none", HALO, 4.2), path(d, "none", BLUE, 2.2),
+               head((22, 4.8), (1, -0.18), BLUE, 3.8))
+
+
+def puzzle_to_hatch():
+    return svg(piece((0.6, 6.2), 0.72, 1.2), arrow((11.6, 12), (16.4, 12), BLACK, 1.6, 2.6),
+               rect(16.8, 8.3, 6.2, 7.4, PAPER, INK, 1.2, 0.8), hatch_lines(17.1, 8.6, 5.6, 2.2, INK, 1.1))
+
+
 def image_size():
     """A square with a double arrow below (width) and one on the right (height)."""
     return svg(rect(2.5, 2.5, 13, 13, SKY, INK, 1.6, 0.8),
@@ -949,6 +977,11 @@ ICONS = {
     "group-image": lambda: svg(picture(2, 3.5, 20, 17)),
     "group-image-edit": image_edit,
     "image-size": image_size,
+    "clusters": clusters,
+    "puzzle-new": lambda: svg(piece((1.5, 4), 1.1), sparkle(18.5, 18, 4.4)),
+    "puzzle-delete": lambda: svg(piece((1.5, 2), 1.1), CROSS),
+    "puzzle-export": puzzle_export,
+    "puzzle-to-hatch": puzzle_to_hatch,
     "image-center": lambda: svg(crosshair(12, 12, 6.2)),
     "group-text": group_text,
     "group-hatching": lambda: svg(hatch_square()),

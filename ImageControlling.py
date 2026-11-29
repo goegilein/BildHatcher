@@ -18,6 +18,7 @@ from collections import defaultdict
 import logging
 from core import image_doc
 from core.image_doc import ImageDocument
+from core import hatch_masks
 
 log = logging.getLogger(__name__)
 from PathManager import get_gui_file_path
@@ -414,7 +415,7 @@ class BaseFunctions:
             self.active_image_item.setData(QtCore.Qt.ItemDataRole.UserRole, img_obj)
             self.set_handler_data(new_image = True)
     
-    def _transform_image(self, description, operation, move_center):
+    def _transform_image(self, description, operation, move_center, mirror=False):
         """Rotate / mirror the active image; its hatch centre moves along (move_center(x, y, w, h) -> x, y)."""
         with self._record_matrix(description):
             img_obj = self.get_active_img_obj()
@@ -422,6 +423,8 @@ class BaseFunctions:
             x, y = img_obj.hatch_center()
             img_obj.image_matrix = operation(img_obj.image_matrix).copy()
             img_obj.set_center(*move_center(x, y, w, h))
+            img_obj.hatch_masks = hatch_masks.map_points(img_obj.hatch_masks, lambda px, py: move_center(px, py, w, h),
+                                                         mirror)
             self.active_image_item.setData(QtCore.Qt.ItemDataRole.UserRole, img_obj)
             self.set_handler_data(new_image = True)
 
@@ -434,10 +437,10 @@ class BaseFunctions:
                               lambda x, y, w, h: (h - 1 - y, x))
 
     def mirror_image_horizontal(self):
-        self._transform_image("Mirror Horizontal", np.fliplr, lambda x, y, w, h: (w - 1 - x, y))
+        self._transform_image("Mirror Horizontal", np.fliplr, lambda x, y, w, h: (w - 1 - x, y), mirror=True)
 
     def mirror_image_vertical(self):
-        self._transform_image("Mirror Vertical", np.flipud, lambda x, y, w, h: (x, h - 1 - y))
+        self._transform_image("Mirror Vertical", np.flipud, lambda x, y, w, h: (x, h - 1 - y), mirror=True)
 
     def _inherit_center(self, img_obj, source=None, offset=None):
         """A new image made from `source` (default: the active one) keeps its hatch centre; offset (dx, dy): the new
@@ -450,6 +453,8 @@ class BaseFunctions:
             dx, dy = offset or (0, 0)
             x, y = source.hatch_center()
             img_obj.set_center(x - dx, y - dy)
+            # the hatch masks (Clustering) go along
+            img_obj.hatch_masks = hatch_masks.map_points(source.hatch_masks, lambda px, py: (px - dx, py - dy))
         return img_obj
 
     def remove_image(self):
@@ -469,7 +474,7 @@ class BaseFunctions:
             self.data_handler.set_active_document(None)
         
         #ensure to reset the image bounds
-        self.gui.image_scene.setSceneRect(self.gui.image_item.boundingRect())
+        self.data_handler.update_scene_rect()  # the image with the work area around it
 
     def change_image(self):
         if self.changeing_image:
@@ -715,7 +720,7 @@ class BaseFunctions:
             self.data_handler.set_and_display_image()
 
         #ensure to reset the image bounds
-        self.gui.image_scene.setSceneRect(self.gui.image_item.boundingRect())
+        self.data_handler.update_scene_rect()  # the image with the work area around it
     
 class _UpscaleWorker(QtCore.QThread):
     """Runs ImageUpscaler.upscale (2x) off the GUI thread; status messages are emitted as a signal."""
@@ -844,6 +849,8 @@ class ImageMover(QtCore.QObject):
 
 
     def trigger_canvas_event(self, event):
+        if event.type() == QtCore.QEvent.Type.MouseButtonRelease and event.button() == QtCore.Qt.MouseButton.LeftButton:
+            self.data_handler.update_scene_rect()  # an overlay may have been dropped beside the image
         if event.type() in (QtCore.QEvent.Type.TouchBegin, QtCore.QEvent.Type.TouchUpdate, QtCore.QEvent.Type.TouchEnd):
             if self.touch_screen_mode:
                 return self.handle_touch_event(event)

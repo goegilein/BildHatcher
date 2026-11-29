@@ -14,6 +14,7 @@ from core import fill, image_doc, palette
 from core import contours as contour_tools
 import ColorProfile
 from Masks import MaskTools
+import Brush
 import logging
 
 log = logging.getLogger(__name__)
@@ -370,9 +371,8 @@ class ImageColorer(MaskTools, QtCore.QObject):
         # Setup Pen for Pixel Art (Square Cap, No Aliasing)
         self.pixel_pen = QPen(QColor("red"), self.pen_size)
         self.pixel_pen.setCosmetic(False) # False = Scale with zoom (Width 1 means 1 image pixel, not 1 screen pixel)
-        self.pixel_pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
-        # Use SquareCap so single pixels are squares, not circles
-        self.pixel_pen.setCapStyle(Qt.PenCapStyle.SquareCap) 
+        # the pen only carries the paint (colour / transparent checker); the round tip is Brush.Stroke
+        self.stroke = None
 
         # Add a label, input field and toggle button for drawing on the image
         self.toggle_draw_button = gui.toggle_draw_button
@@ -475,7 +475,7 @@ class ImageColorer(MaskTools, QtCore.QObject):
         #Event callbacks for handling gui interactions
         self.event_handler.add_canvas_event_callback(self.trigger_canvas_event)
         self.event_handler.add_global_event_callback(self.trigger_global_event)
-        self.data_handler.image_shape_changed_callback_list.append(self.reset_masks)  # B17
+        self.data_handler.image_shape_changed_callback_list.append(self.fit_masks_to_image)  # B17
         self.data_handler.add_image_resized_callback(self.refresh_mask_outlines)  # B17: pixel size changed
 
 
@@ -533,6 +533,15 @@ class ImageColorer(MaskTools, QtCore.QObject):
 
     def trigger_canvas_event(self, event):
         # Handle canvas viewport events (mouse clicks/drag)
+        if self.mask_drawing_on and self.mask_shape_mode == "polygon":  # as the hatch masks (Clustering)
+            Type, Button = QtCore.QEvent.Type, QtCore.Qt.MouseButton
+            if event.type() == Type.MouseMove and event.buttons() == Button.NoButton:
+                self.polygon_mouse_moved(event)
+                return None
+            if (event.type() == Type.MouseButtonPress and event.button() == Button.RightButton) or \
+                    (event.type() == Type.MouseButtonDblClick and event.button() == Button.LeftButton):
+                self.close_polygon()
+                return True
         if event.type() == QtCore.QEvent.Type.MouseButtonPress and event.button() == QtCore.Qt.MouseButton.LeftButton:
             self.on_canvas_left_click(event)
         elif event.type() == QtCore.QEvent.Type.MouseMove and event.buttons() == QtCore.Qt.MouseButton.LeftButton:
@@ -593,13 +602,9 @@ class ImageColorer(MaskTools, QtCore.QObject):
             return
         elif event.key() == QtCore.Qt.Key.Key_Return:
             if self.mask_drawing_on and self.mask_shape_mode == "polygon":
-                self.finish_polygon_mask()
-        elif event.key() == QtCore.Qt.Key.Key_Escape:
-            if self.mask_drawing_on:
-                self.cancel_mask_drawing()
-        elif event.key() == QtCore.Qt.Key.Key_Backspace:
-            if self.mask_drawing_on and self.mask_shape_mode == "polygon":
-                self.remove_last_polygon_point()
+                self.close_polygon()
+        # Esc (end the active tool): Tools.SingleActiveTool.escape
+        # Backspace (last polygon corner back): Tools.PolygonBackspace
     
     def on_mouse_left_click_drag(self, event):
         # Check if we're dragging an edit handle
@@ -966,16 +971,15 @@ class ImageColorer(MaskTools, QtCore.QObject):
     def start_color_drawing(self, event):
         # self.is_currently_drawing = True
         
-        # Map mouse to scene
-        pos_in_item = self.gui.image_item.mapFromScene(self.gui.image_canvas.mapToScene(event.pos()))
-        # Snap to grid!
-        snapped_pos = self.snap_to_pixel_grid(pos_in_item)
-        
-        self.current_path = QPainterPath(snapped_pos)
-        
-        #add as Children of the image item so they move with it and are clipped to its shape
-        self.temp_path_item = QGraphicsPathItem(self.current_path, self.gui.image_item)
-        self.temp_path_item.setPen(self.pixel_pen)
+        # the image pixel under the mouse; the round pen tip is stamped there (Brush)
+        self.stroke = Brush.Stroke(self.pen_size, self._pixel_under(event))
+        self.current_path = self.stroke.path()
+
+        # in the clip layer of the image item: they move with it and are cut at the image edge
+        self.temp_path_item = QGraphicsPathItem(self.current_path,
+                                                getattr(self.gui, "image_clip_layer", None) or self.gui.image_item)
+        self.temp_path_item.setPen(QPen(Qt.PenStyle.NoPen))  # the painted pixels are filled, not stroked
+        self.temp_path_item.setBrush(self.pixel_pen.brush())
         self.temp_path_item.erases = self.erasing
         self.temp_path_item.setZValue(10) # Layer above image
         
@@ -985,14 +989,9 @@ class ImageColorer(MaskTools, QtCore.QObject):
         self.data_handler.active_color_overlays.append(self.temp_path_item)
 
     def drag_color_drawing(self, event):
-        if self.temp_path_item:
-
-            pos_in_item = self.gui.image_item.mapFromScene(self.gui.image_canvas.mapToScene(event.pos()))
-            snapped_pos = self.snap_to_pixel_grid(pos_in_item)
-            
-            # Optimization: Don't add point if we are on the same pixel
-            if self.current_path.currentPosition() != snapped_pos:
-                self.current_path.lineTo(snapped_pos)
+        if self.temp_path_item and self.stroke is not None:
+            if self.stroke.line_to(self._pixel_under(event)):  # (nothing new on the same pixel)
+                self.current_path = self.stroke.path()
                 self.temp_path_item.setPath(self.current_path)
 
     def stop_color_drawing(self, event):
@@ -1007,6 +1006,12 @@ class ImageColorer(MaskTools, QtCore.QObject):
                 self.undo_manager.push_action(action)
             self.temp_path_item = None
             self.current_path = None
+            self.stroke = None
+
+    def _pixel_under(self, event):
+        """Image pixel (x, y) under the mouse of a canvas event."""
+        pos = self.gui.image_item.mapFromScene(self.gui.image_canvas.mapToScene(event.position().toPoint()))
+        return int(np.floor(pos.x())), int(np.floor(pos.y()))
 
     def flood_fill(self, event, mode = "Regular"):
         """Flood fill from the clicked pixel; the result becomes a colour overlay (imprinted later)."""
@@ -1266,7 +1271,9 @@ class ImageColorer(MaskTools, QtCore.QObject):
                                        else QPainter.CompositionMode.CompositionMode_SourceOver)
             if isinstance(item, QGraphicsPathItem):
                 painter.setPen(item.pen())
+                painter.setBrush(item.brush())  # pen strokes are filled pixel regions (Brush)
                 painter.drawPath(item.path())
+                painter.setBrush(QBrush())
             elif isinstance(item, QGraphicsPixmapItem):
                 draw_point = (item.pos() + item.offset()).toPoint()
                 painter.drawPixmap(draw_point, item.pixmap())

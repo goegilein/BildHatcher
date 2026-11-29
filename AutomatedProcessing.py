@@ -23,6 +23,11 @@ class AutomatedProcessor:
         self.automatic_hatch_mode_comboBox = gui.automatic_hatch_mode_comboBox
         self.automatic_hatch_mode_comboBox.addItems(["Flat", "CylEquidistX", "CylEquidistRad"])
         self.automatic_cyl_rad_spinBox = gui.automatic_cyl_rad_spinBox
+        # Smart Hatching of the automatic mode: independent of the tick box in the Hatch section
+        from NCDataGeneration import add_smart_hatching_checkbox
+        self.smart_hatching_checkbox = add_smart_hatching_checkbox(
+            gui, gui.jcode_grid, (gui.load_material_profile_button, gui.automatic_gcode_file_button),
+            "automatic_smart_hatching_checkbox")
 
 
     def load_material_profile(self):
@@ -38,8 +43,13 @@ class AutomatedProcessor:
         if palette is None:
             QtWidgets.QMessageBox.warning(self.gui, "No Profile Selected", "Please select a material profile first.")
             return
+        choice = self.hatcher.confirm_masks_without_smart_hatching(self.smart_hatching_checkbox.isChecked(),
+                                                                   self.smart_hatching_checkbox)
+        if choice is None:
+            return
         hatched = self.hatcher.create_hatching(
             mode="automatic",
+            smart_hatching=choice == "smart",
             db_color_palette = palette,
             hatch_pattern = None,
             cyl_rad_mm = self.automatic_cyl_rad_spinBox.value(),

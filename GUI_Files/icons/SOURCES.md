@@ -111,3 +111,8 @@ Licences: Fluent Emoji Flat © Microsoft, MIT · Flat Color Icons © Icons8, MIT
 | group-image-edit | drawn for BildHatcher (tools/make_icons.py) | BildHatcher |
 | image-size | drawn for BildHatcher (tools/make_icons.py) | BildHatcher |
 | image-center | drawn for BildHatcher (tools/make_icons.py) | BildHatcher |
+| clusters | drawn for BildHatcher (tools/make_icons.py) | BildHatcher |
+| puzzle-new | drawn for BildHatcher (tools/make_icons.py) | BildHatcher |
+| puzzle-delete | drawn for BildHatcher (tools/make_icons.py) | BildHatcher |
+| puzzle-export | drawn for BildHatcher (tools/make_icons.py) | BildHatcher |
+| puzzle-to-hatch | drawn for BildHatcher (tools/make_icons.py) | BildHatcher |

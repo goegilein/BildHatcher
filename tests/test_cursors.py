@@ -2,37 +2,23 @@
 import numpy as np
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+import Brush
 import Tools
 from test_characterization import load_image, make_test_image
 
 
-def _stroke_pixels(width, a, b, size=24):
-    """Pixels the colour pen paints for a stroke from pixel a to pixel b (rendered like the imprint)."""
-    image = QtGui.QImage(size, size, QtGui.QImage.Format.Format_ARGB32)
-    image.fill(0)
-    painter = QtGui.QPainter(image)
-    painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, False)
-    pen = QtGui.QPen(QtGui.QColor("red"), width)
-    pen.setCapStyle(QtCore.Qt.PenCapStyle.SquareCap)
-    pen.setJoinStyle(QtCore.Qt.PenJoinStyle.MiterJoin)
-    painter.setPen(pen)
-    path = QtGui.QPainterPath(QtCore.QPointF(a[0] + 0.5, a[1] + 0.5))
-    path.lineTo(QtCore.QPointF(b[0] + 0.5, b[1] + 0.5))
-    painter.drawPath(path)
-    painter.end()
-    return {(x, y) for y in range(size) for x in range(size) if image.pixel(x, y) != 0}
-
-
 def _footprint_pixels(x, y, width):
-    left, top, size = Tools.pen_footprint(x, y, width)
-    return {(left + i, top + j) for i in range(size) for j in range(size)}
+    """The pixels the outline at the mouse encloses."""
+    path = Brush.footprint_outline(x, y, width)
+    box = path.boundingRect()
+    return {(px, py) for py in range(int(box.top()), int(box.bottom())) for px in range(int(box.left()), int(box.right()))
+            if path.contains(QtCore.QPointF(px + 0.5, py + 0.5))}
 
 
 def test_pen_outline_matches_what_the_pen_paints():
-    for width in range(1, 8):
-        for b in ((11, 10), (10, 11), (9, 10), (10, 9)):  # to a neighbour pixel (the square caps turn with
-            expected = _footprint_pixels(10, 10, width) | _footprint_pixels(*b, width)  # a diagonal stroke)
-            assert _stroke_pixels(width, (10, 10), b) == expected, (width, b)
+    for width in range(1, 10):
+        stroke = Brush.Stroke(width, (10, 10))
+        assert _footprint_pixels(10, 10, width) == stroke.pixels(), width
 
 
 def test_tools_set_their_cursor_with_the_hot_spot_on_the_tip(app_components):

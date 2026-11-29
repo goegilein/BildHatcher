@@ -67,6 +67,8 @@ class MaskTools:
         self.ellipse_mask_button.clicked.connect(lambda: self.set_single_toggle_state('mask_drawing_on'))
             
         self.polygon_mask_button = gui.polygon_mask_button
+        self.polygon_mask_button.setToolTip("Polygon mask (click the corners; double click, right click or a click on "
+                                            "the first corner closes it; Backspace removes the last corner)")
         self.polygon_mask_button.clicked.connect(lambda: self.set_single_toggle_state('mask_drawing_on'))
         self.polygon_mask_button.toggled.connect(self.finish_polygon_mask)
         
@@ -283,54 +285,72 @@ class MaskTools:
         self.mask_start_point_scene = None
         self.mask_obj = None
 
+    # Polygon masks are drawn as the hatch masks (Clustering): click the corners; a click on the first corner,
+    # a double click, a right click or Return closes the polygon (and ends the tool), Backspace takes the last
+    # corner back, Esc cancels. The preview runs from the last corner to the mouse.
+    def _event_pixel(self, event):
+        return self.data_handler.canvas_to_image_coords(event.position().x(), event.position().y())
+
     def add_polygon_point(self, event):
-        """Add a point to the polygon mask."""
-        x_canvas = event.position().x()
-        y_canvas = event.position().y()
-        
-        # Convert to image coordinates
-        x_img, y_img = self.data_handler.canvas_to_image_coords(x_canvas, y_canvas)
-        
-        # Add point to the list
-        self.polygon_points.append((x_img, y_img))
-        
-        # Update preview
+        """Left click with the polygon tool: a new corner - or, on the first corner, close the polygon."""
+        if len(self.polygon_points) >= 3 and self._near_first_polygon_point(event):
+            self.close_polygon()
+            return
+        point = self._event_pixel(event)
+        if not self.polygon_points or self.polygon_points[-1] != point:
+            self.polygon_points.append(point)
+        self._polygon_cursor = point
         self.update_polygon_preview()
-    
+
+    def polygon_mouse_moved(self, event):
+        """The open end of the preview follows the mouse."""
+        self._polygon_cursor = self._event_pixel(event)
+        if self.polygon_points:
+            self.update_polygon_preview()
+
+    def _near_first_polygon_point(self, event):
+        x, y = self.polygon_points[0]
+        scene = QtCore.QPointF(*self.data_handler.image_to_scene_coords(x, y))
+        view = self.gui.image_canvas.mapFromScene(scene)
+        delta = event.position() - QtCore.QPointF(view)
+        return (delta.x() ** 2 + delta.y() ** 2) ** 0.5 <= POLYGON_CLOSE_DISTANCE_PX
+
+    def close_polygon(self):
+        """Finish the polygon mask and end the polygon tool (unchecking it finishes the polygon)."""
+        if self.polygon_mask_button.isChecked():
+            self.set_single_toggle_state('')  # all tools off; the polygon button's toggle finishes the mask
+        else:
+            self.finish_polygon_mask()
+
     def remove_last_polygon_point(self):
         """Remove the last point added to the polygon."""
         if self.polygon_points:
             self.polygon_points.pop()
             self.update_polygon_preview()
+            return True
+        return False
 
     def update_polygon_preview(self):
-        """Update the visual preview of the polygon being drawn."""
+        """Update the visual preview of the polygon being drawn: its corners and the line to the mouse."""
         # Remove old preview if exists
         if self.polygon_preview_item is not None:
             self.gui.image_scene.removeItem(self.polygon_preview_item)
             self.polygon_preview_item = None
-        
-        if len(self.polygon_points) < 2:
+
+        points = list(self.polygon_points)
+        cursor = getattr(self, "_polygon_cursor", None)
+        if points and cursor is not None and cursor != points[-1]:
+            points.append(cursor)
+        if len(points) < 2:
             return
-        
+
         # Convert image coordinates to scene coordinates
-        scene_points = []
-        for x_img, y_img in self.polygon_points:
-            x_scene, y_scene = self.data_handler.image_to_scene_coords(x_img, y_img)
-            scene_points.append(QtCore.QPointF(x_scene, y_scene))
-        
-        # If we have 3+ points, draw a closed polygon
-        if len(scene_points) >= 3:
-            polygon = QtGui.QPolygonF(scene_points)
-            self.polygon_preview_item = QtWidgets.QGraphicsPolygonItem(polygon)
-        else:
-            # Draw lines connecting the points
-            path = QtGui.QPainterPath()
-            path.moveTo(scene_points[0])
-            for point in scene_points[1:]:
-                path.lineTo(point)
-            self.polygon_preview_item = QtWidgets.QGraphicsPathItem(path)
-        
+        scene_points = [QtCore.QPointF(*self.data_handler.image_to_scene_coords(x, y)) for x, y in points]
+        path = QtGui.QPainterPath()
+        path.addPolygon(QtGui.QPolygonF(scene_points))  # open: closed by a click on the first corner
+        self.polygon_preview_item = QtWidgets.QGraphicsPathItem(path)
+        self.polygon_preview_item.setAcceptedMouseButtons(QtCore.Qt.MouseButton.NoButton)
+
         # Style the preview
         pen = QtGui.QPen(QtCore.Qt.GlobalColor.cyan)
         pen.setStyle(QtCore.Qt.PenStyle.DashLine)
@@ -410,6 +430,7 @@ class MaskTools:
         self.mask_start_point_scene = None
         self.mask_obj = None
         self.polygon_points = []
+        self._polygon_cursor = None
 
     def add_mask_done(self):
         """A new mask was appended: list it and select it (it is the one the user wants to edit / move next)."""
@@ -844,6 +865,41 @@ class MaskTools:
         self.data_handler.mask_overlays.clear()
         self.update_lift_controls()
 
+    def fit_masks_to_image(self):
+        """B17: the pixel dimensions of the image changed.
+        Another image became active: the masks come along, as between images of the same size - every mask pixel
+        stays where it is (cut at the edge of a smaller image); lifted masks float on and are imprinted into the new
+        image. The same image changed its size (resize, turn, crop): its masks no longer fit and are dropped -
+        lifted masks keep floating, their pixels are never lost."""
+        image = self.data_handler.image_matrix
+        if image is None:
+            self.reset_masks()
+            return
+        shape = image.shape[:2]
+        switching = getattr(self.data_handler, "switching_document", False)
+        selected = self.editing_mask_index if switching else -1  # nothing is dropped: the selection stays
+        self.deselect_mask()
+        self.cancel_mask_drawing()
+        infos, masks, overlays = self.data_handler.mask_info, self.data_handler.masks_list, self.data_handler.mask_overlays
+        for index in range(len(infos) - 1, -1, -1):
+            if switching or self.is_lifted(index):
+                if index < len(masks):
+                    masks[index] = _fit_matrix(masks[index], shape)
+                continue
+            infos.pop(index)
+            if index < len(masks):
+                masks.pop(index)
+            if index < len(overlays):
+                if overlays[index].scene() is not None:
+                    overlays[index].scene().removeItem(overlays[index])
+                overlays.pop(index)
+        self.clear_edit_handles()
+        self.update_masks_list_widget()
+        self.refresh_mask_outlines()
+        if 0 <= selected < self.masks_list_widget.count():
+            self.masks_list_widget.setCurrentRow(selected)
+        self.update_lift_controls()
+
     def get_background_mask(self):
         """
         Get the mask matrix containing all pixels NOT covered by any other masks.
@@ -940,7 +996,7 @@ class MaskTools:
         inside = mask[y0:y1, x0:x1] == 1
         crop[inside] = image[y0:y1, x0:x1][inside]
         self._lift_counter = getattr(self, "_lift_counter", 0) + 1
-        self._create_lift_items(index, crop, (int(x0), int(y0)), (0, 0), self._lift_counter, 0.0)
+        self._create_lift_items(index, crop, (int(x0), int(y0)), (0, 0), self._lift_counter, 0.0, inside)
         before_image = image.copy()
         hole = image.copy()
         hole[mask == 1] = image_doc.TRANSPARENT  # the place is free as soon as the mask is lifted
@@ -1057,7 +1113,9 @@ class MaskTools:
             return (x1 + dx, y1 + dy, x2 + dx, y2 + dy)
         return [(px + dx, py + dy) for px, py in info['coords']]
 
-    def _create_lift_items(self, index, crop, origin, offset, order, rotation=0.0):
+    def _create_lift_items(self, index, crop, origin, offset, order, rotation=0.0, inside=None):
+        """inside: bool array of the crop's size, the pixels of the mask (kept with the lift: the mask matrix is
+        of the image size and may be cut when the lifted mask is carried into a smaller image)."""
         info = self.data_handler.mask_info[index]
         x0, y0 = origin
         h, w = crop.shape[:2]
@@ -1066,7 +1124,9 @@ class MaskTools:
         pixels.setTransformOriginPoint(QtCore.QPointF(x0 + w / 2, y0 + h / 2))  # turns about the mask centre
         pixels.setPos(*offset)
         pixels.setRotation(rotation)
-        info['lift'] = {'crop': crop, 'origin': (x0, y0), 'order': order, 'pixels': pixels}
+        if inside is None:
+            inside = np.ones((h, w), bool)
+        info['lift'] = {'crop': crop, 'origin': (x0, y0), 'order': order, 'pixels': pixels, 'inside': inside}
         self._place_frame(index)
 
     def _remove_lift_items(self, index):
@@ -1126,7 +1186,7 @@ class MaskTools:
         sx = np.floor(ox + cos * rx + sin * ry + 1e-9).astype(int) - x0   # turned back into the crop
         sy = np.floor(oy - sin * rx + cos * ry + 1e-9).astype(int) - y0
         ok = (sx >= 0) & (sx < cw) & (sy >= 0) & (sy < ch)
-        ok[ok] = mask[(sy + y0)[ok], (sx + x0)[ok]] == 1         # only pixels of the mask itself
+        ok[ok] = lift['inside'][sy[ok], sx[ok]]                   # only pixels of the mask itself
         return qy[ok], qx[ok], sy[ok], sx[ok]
 
     def _transform_mask_info(self, index, lift):
@@ -1179,7 +1239,8 @@ class MaskTools:
             lift = info.get('lift')
             lift_state = None if lift is None else {'crop': lift['crop'], 'origin': lift['origin'],
                                                      'order': lift['order'], 'offset': self._lift_offset(lift),
-                                                     'rotation': lift['pixels'].rotation()}
+                                                     'rotation': lift['pixels'].rotation(),
+                                                     'inside': lift['inside']}
             coords = info['coords'] if info['type'] != 'polygon' else list(info['coords'])
             snapshot.append((info, self.data_handler.masks_list[index].copy(), coords, lift_state, info['type']))
         return snapshot
@@ -1190,13 +1251,14 @@ class MaskTools:
             if index is None:  # the mask was deleted meanwhile
                 continue
             self._remove_lift_items(index)
-            self.data_handler.masks_list[index] = mask.copy()
+            image = self.data_handler.image_matrix  # the mask may come from an image of another size
+            self.data_handler.masks_list[index] = mask.copy() if image is None else _fit_matrix(mask, image.shape[:2])
             info['type'] = mask_type
             info['coords'] = coords if mask_type != 'polygon' else list(coords)
             self._match_overlay_type(index)
             if lift_state is not None:
                 self._create_lift_items(index, lift_state['crop'], lift_state['origin'], lift_state['offset'],
-                                        lift_state['order'], lift_state['rotation'])
+                                        lift_state['order'], lift_state['rotation'], lift_state.get('inside'))
         self.refresh_mask_outlines()
         self.update_masks_list_widget_keep_selection(self.editing_mask_index)
         self.update_lift_controls()
@@ -1217,6 +1279,19 @@ class MaskTools:
 
 LIFT_COLOR = "#FF6D00"           # lifted masks: bright orange frame
 LIFT_SELECTED_COLOR = "#C43C00"  # the selected lifted mask: darker
+
+
+POLYGON_CLOSE_DISTANCE_PX = 10  # a click this close (screen pixels) to the first corner closes the polygon
+
+
+def _fit_matrix(mask, shape):
+    """The mask matrix for an image of `shape` (h, w): every pixel stays where it is, cut or filled up with 0."""
+    if mask.shape[:2] == tuple(shape):
+        return mask.copy()
+    out = np.zeros(tuple(shape) + mask.shape[2:], mask.dtype)
+    h, w = min(shape[0], mask.shape[0]), min(shape[1], mask.shape[1])
+    out[:h, :w] = mask[:h, :w]
+    return out
 
 
 def _pixmap(rgba):

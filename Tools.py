@@ -8,6 +8,7 @@ import math
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+import Brush
 import icons
 import theme
 
@@ -119,12 +120,9 @@ TRANSPARENT_PAINT = "E0E0E0"  # paint colour shown for the transparent "colour"
 
 
 def pen_footprint(x, y, width):
-    """Image pixels a pen stroke of `width` covers around pixel (x, y): (left, top, size).
-
-    The pen draws through pixel centres with square caps and no antialiasing; that covers a width x width square
-    starting (width - 1) // 2 pixels left of / above the pixel (measured, see tests)."""
+    """Bounding box (left, top, size) of the round pen tip (Brush.disc) on image pixel (x, y)."""
     width = max(int(width), 1)
-    offset = (width - 1) // 2
+    offset = Brush.offset(width)
     return x - offset, y - offset, width
 
 
@@ -230,9 +228,7 @@ class CanvasCursors:
             return
         scene_pos = self.gui.image_canvas.mapToScene(viewport_pos)
         pos = self.gui.image_item.mapFromScene(scene_pos)
-        left, top, size = pen_footprint(math.floor(pos.x()), math.floor(pos.y()), self.gui.pen_width_spinbox.value())
-        path = QtGui.QPainterPath()
-        path.addRect(QtCore.QRectF(left, top, size, size))
+        path = Brush.footprint_outline(math.floor(pos.x()), math.floor(pos.y()), self.gui.pen_width_spinbox.value())
         for item in self._footprint_items():
             item.setPath(path)
             item.show()
@@ -409,6 +405,11 @@ class DeleteHotkey:
             return None
         c = self.c
         mask_list = self.gui.masks_list_widget
+        if QtWidgets.QApplication.focusWidget() is self.gui.cluster_mask_list_widget:  # hatch masks (Clustering)
+            if c.clustering.selected_rows():
+                c.clustering.delete_selected()
+                return "hatch masks"
+            return None
         if QtWidgets.QApplication.focusWidget() is not mask_list:
             selected = self.gui.image_scene.selectedItems()
             text_and_shapes = [i for i in selected if i in c.overlay_store.all_items()]
@@ -425,10 +426,33 @@ class DeleteHotkey:
         return None
 
 
+class PolygonBackspace:
+    """Backspace while a polygon is drawn (colour mask or hatch mask): its last corner is taken back.
+    Typing in a field keeps Backspace for the text."""
+
+    def __init__(self, gui, c):
+        self.gui, self.c = gui, c
+        self.shortcut = QtGui.QShortcut(QtGui.QKeySequence(QtCore.Qt.Key.Key_Backspace), gui)
+        self.shortcut.setContext(QtCore.Qt.ShortcutContext.WindowShortcut)  # main window only, not in dialogs
+        self.shortcut.activated.connect(self.remove_last_point)
+
+    def remove_last_point(self):
+        """Returns which polygon lost a corner: "mask", "hatch mask" or None."""
+        if typing_focus():
+            return None
+        colorer = self.c.image_colorer
+        if colorer.mask_drawing_on and colorer.mask_shape_mode == "polygon":
+            return "mask" if colorer.remove_last_polygon_point() else None
+        clustering = getattr(self.c, "clustering", None)
+        if clustering is not None and clustering.draw_shape == "polygon":
+            return "hatch mask" if clustering.remove_last_point() else None
+        return None
+
+
 class SingleActiveTool:
     """Only one canvas tool at a time. Choosing a tool ends the active one of another kind:
-    colour and mask tools (they already exclude each other), add text, add geometry, cutting shapes, set the hatch
-    centre in the image."""
+    colour and mask tools (they already exclude each other), add text, add geometry, cutting shapes, hatch masks
+    (Clustering), set the hatch centre in the image. Esc ends the active tool (a shape being drawn is dropped)."""
 
     COLOR_TOOL_BUTTONS = ("toggle_draw_button", "flood_fill_button", "replace_color_button",
                           "pick_color_from_image_button", "rectangle_mask_button", "ellipse_mask_button",
@@ -447,13 +471,41 @@ class SingleActiveTool:
             "center": ([gui.set_image_center_button],
                        lambda: self._uncheck(gui.set_image_center_button, lambda on: mover.toggle_set_image_center())),
             "cutting": (list(gui.cut_shape_buttons.values()), lambda: c.cutting.set_draw_shape(None)),
+            "clustering": (list(gui.cluster_shape_buttons.values()), lambda: c.clustering.end_tools()),
         }
         for name, (buttons, _) in self.groups.items():
-            if name == "cutting":
-                continue  # (its buttons change with blocked signals: it reports itself)
+            if name in ("cutting", "clustering"):
+                continue  # (their buttons change with blocked signals: they report themselves)
             for button in buttons:
                 button.toggled.connect(lambda on, n=name: on and self.activated(n))
         c.cutting.on_tool_activated = lambda: self.activated("cutting")
+        c.clustering.on_tool_activated = lambda: self.activated("clustering")
+        c.clustering.other_tool_active = lambda: any(g != "clustering" for g in self.active())
+        self.escape_shortcut = QtGui.QShortcut(QtGui.QKeySequence(QtCore.Qt.Key.Key_Escape), gui)
+        self.escape_shortcut.setContext(QtCore.Qt.ShortcutContext.WindowShortcut)  # main window only, not dialogs
+        self.escape_shortcut.activated.connect(self.escape)
+
+    def escape(self):
+        """Esc: the open tool wheel closes; otherwise the active tool ends - a mask, cut or hatch mask being drawn
+        is dropped, not finished. Returns the ended tool groups."""
+        wheel = getattr(self.c, "tool_wheel", None)
+        if wheel is not None and wheel.isVisible():
+            wheel.close_wheel(select=False)
+            return ["tool wheel"]
+        colorer = self.c.image_colorer
+        colorer.cancel_mask_drawing()  # before the polygon tool is unchecked (unchecking finishes the polygon)
+        ended = self.active()
+        if getattr(colorer, "limit_color_choose_on", False):  # picking the limit colour of the fill
+            colorer.limit_color_choose_on = False
+            ended.append("limit color")
+        self._switching = True
+        try:
+            for name in self.active():
+                self.groups[name][1]()
+        finally:
+            self._switching = False
+        self.gui.image_canvas.viewport().setCursor(QtCore.Qt.CursorShape.ArrowCursor)
+        return ended
 
     @staticmethod
     def _uncheck(button, set_mode):
@@ -487,4 +539,6 @@ class SingleActiveTool:
             found.append("center")
         if c.cutting.draw_shape:
             found.append("cutting")
+        if c.clustering.draw_shape or c.clustering.edit_mode:
+            found.append("clustering")
         return found

@@ -1,5 +1,6 @@
 from PIL import Image
 from PyQt6 import QtCore
+from PyQt6.QtCore import QRectF
 from PyQt6.QtGui import QPixmap, QImage
 from core import image_doc, machine
 import cv2
@@ -21,6 +22,7 @@ class DataHandler:
         #values to handle
         self._hatch_data = HatchData(None, None)
         self.active_document = None  # core.image_doc.ImageDocument shown on the canvas; owns pixels and pixel size
+        self.switching_document = False  # True while another image becomes active (image_shape_changed callbacks)
         self.machine_profile = machine.default_profile()  # core.machine.MachineProfile, chosen in the export tab
         self._displayed_shape = None
         self.default_pixel_per_mm = 96/25.4  # Default pixel per mm value (96 DPI / 25.4 mm/inch)
@@ -41,12 +43,18 @@ class DataHandler:
 
     def set_active_document(self, document):
         """Make `document` (or None) the active image and notify the image-changed callbacks."""
+        switching = document is not self.active_document
         self.active_document = document
         if document is None:
             self.gui.image_item.setPixmap(QPixmap())
             self._displayed_shape = None
+            self.update_scene_rect()
         else:
-            self.set_and_display_image()
+            self.switching_document = switching  # shape changes come from another image, not from an edit
+            try:
+                self.set_and_display_image()
+            finally:
+                self.switching_document = False
         for callback in self.image_changed_callback_list:
             callback()
 
@@ -129,10 +137,10 @@ class DataHandler:
             # Apply the scale to the image item (visual zoom only, no pixel data change)
             self.gui.image_item.setScale(scale_factor)
             
-            # Update scene rect to account for the scaled display
-            display_width_px = width_px * scale_factor
-            display_height_px = height_px * scale_factor
-            self.gui.image_canvas.setSceneRect(0, 0, display_width_px, display_height_px)
+            clip_layer = getattr(self.gui, "image_clip_layer", None)  # pen strokes are cut at the image edge
+            if clip_layer is not None:
+                clip_layer.setRect(0, 0, width_px, height_px)
+            self.update_scene_rect()
 
             #notify resize if scale factor changed
             if self.scale_factor != scale_factor:
@@ -149,6 +157,32 @@ class DataHandler:
 
         except Exception as e:
             log.exception("Error displaying image")
+
+    SCENE_MARGIN = 1.0  # work area around the image on every side, in image sizes
+
+    def update_scene_rect(self):
+        """The canvas shows the image with a work area around it: overlays (masks, texts and shapes, cut contours)
+        can lie beside the image and still be seen, grabbed and moved. The area stays centred on the image (zoomed
+        out, the image stays in the middle of the view) and grows so it holds every overlay."""
+        gui = self.gui
+        item = gui.image_item
+        rect = item.sceneBoundingRect()
+        if item.pixmap().isNull() or rect.isEmpty():
+            scene_rect = QRectF(0, 0, 0, 0)
+        else:
+            margin = self.SCENE_MARGIN * max(rect.width(), rect.height())
+            needed = rect.adjusted(-margin, -margin, margin, margin)
+            children = item.mapRectToScene(item.childrenBoundingRect())
+            if not children.isEmpty():
+                needed = needed.united(children.adjusted(-margin / 4, -margin / 4, margin / 4, margin / 4))
+            middle = rect.center()
+            half_w = max(middle.x() - needed.left(), needed.right() - middle.x())
+            half_h = max(middle.y() - needed.top(), needed.bottom() - middle.y())
+            scene_rect = QRectF(middle.x() - half_w, middle.y() - half_h, 2 * half_w, 2 * half_h)
+        if gui.image_canvas.sceneRect() != scene_rect:
+            gui.image_canvas.setSceneRect(scene_rect)
+        if gui.image_scene.sceneRect() != scene_rect:
+            gui.image_scene.setSceneRect(scene_rect)
 
     def update_active_hatch_label(self):
         self.gui.active_hatch_label.setText("Active: " + self._hatch_data.type)

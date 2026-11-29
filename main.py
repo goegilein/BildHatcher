@@ -5,7 +5,8 @@ import logging.handlers
 from pathlib import Path
 from types import SimpleNamespace
 from PyQt6 import QtWidgets, uic
-from PyQt6.QtGui import QPainter
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QPainter, QPen
 from PyQt6.QtWidgets import QGraphicsItem
 import ImageControlling
 import ImageEditing
@@ -23,6 +24,8 @@ import AutomatedProcessing
 import EventHandling
 import TextandGeometries
 import Cutting
+import Clustering
+import Puzzler
 from PathManager import get_gui_file_path, get_base_dir, USER_DIR
 import CustomUiElements  # noqa: F401  # this import is necessary to register custom ui elements for compilation
 
@@ -91,10 +94,17 @@ def create_main_window():
     gui.image_canvas.setRenderHint(QPainter.RenderHint.Antialiasing, False)
     gui.image_canvas.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
 
-    # cut all children (overlay drawings) of the image item at its edges. The shape must be the full rectangle,
-    # otherwise transparent pixels would clip away overlays and the checkerboard drawn on them.
+    # Overlays (masks, texts and shapes, cut contours ...) are children of the image item and may lie beside the
+    # image: they stay visible and can be grabbed there (the canvas has a work area around the image, see
+    # DataHandler.update_scene_rect). Only the pen strokes are cut at the image edge: they are children of the clip
+    # layer (its rectangle is the image, set by DataHandler.set_and_display_image).
     gui.image_item.setShapeMode(QtWidgets.QGraphicsPixmapItem.ShapeMode.BoundingRectShape)
-    gui.image_item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemClipsChildrenToShape, True)
+    gui.image_clip_layer = QtWidgets.QGraphicsRectItem(gui.image_item)
+    gui.image_clip_layer.setPen(QPen(Qt.PenStyle.NoPen))
+    gui.image_clip_layer.setFlag(QGraphicsItem.GraphicsItemFlag.ItemClipsChildrenToShape, True)
+    gui.image_clip_layer.setFlag(QGraphicsItem.GraphicsItemFlag.ItemHasNoContents, True)
+    gui.image_clip_layer.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+    gui.image_clip_layer.setZValue(10)  # as the overlays of the colour tools
     gui.image_canvas.checkerboard_item = gui.image_item  # checkerboard behind transparent pixels
     theme.refresh_ui_icons(gui)  # the .ui loads the dark pictograms: take those of the current mode (bright start)
     return gui
@@ -124,6 +134,10 @@ def create_components(gui):
         lambda: c.image_hatcher.load_settings_from_profile(c.color_profiles, c.parser))
     Cutting.build_section(gui)  # code-built section (Hatching group), placed by MainLayout
     c.cutting = Cutting.CuttingManager(c.data_handler, gui, c.event_handler, c.image_hatcher)
+    Clustering.build_section(gui)  # hatch masks for Smart Hatching (Hatching group)
+    c.clustering = Clustering.ClusteringManager(c.data_handler, gui, c.event_handler, c.image_hatcher)
+    Puzzler.build_section(gui)  # a puzzle over the whole image, cut by the laser (Hatching group)
+    c.puzzler = Puzzler.PuzzlerManager(c.data_handler, gui, c.image_hatcher)
     c.hatch_line_plotter = Plotting.HatchLinePlotter(c.data_handler, gui)
     c.test_structure = TestStructures.Teststructures(c.data_handler, gui)
     c.parser = Parsing.Parser(c.data_handler, gui)
