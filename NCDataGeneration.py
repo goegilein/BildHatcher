@@ -8,6 +8,7 @@ import random
 import dataclasses
 from HelperClasses import HatchData, HatchCluster
 from core import hatching
+from core import smart_hatch
 from core import contours as contour_tools
 from core.toolpath import Layer, polyline, X, Y, MOVE, MOVE_TRAVEL, MOVE_BURN
 import ezdxf
@@ -32,6 +33,44 @@ def dxf_polylines(modelspace, tolerance=DXF_TOLERANCE):
             if len(vertices) >= 2:
                 polylines.append(vertices)
     return polylines
+
+
+def _pattern(hatch_pattern, hatch_angle, hatch_distance, step_size, center, ppm, hatch_mode, cyl_rad, rng):
+    """(labels, target, progress) -> [line collection per pass] for one colour, None for an unknown pattern.
+    RandomMeander draws its random angle here: once per colour, the same for every part of the colour."""
+    def kw(progress):
+        return dict(hatch_mode=hatch_mode, cyl_rad=cyl_rad, progress=progress)
+    if hatch_pattern == "FixedMeander":
+        return lambda lab, t, p: [hatching.meander(lab, t, center, ppm, hatch_angle, hatch_distance, step_size, **kw(p))]
+    if hatch_pattern == "RandomMeander":
+        theta = np.floor(rng.uniform(0, 180))  # one random angle per colour
+        return lambda lab, t, p: [hatching.meander(lab, t, center, ppm, theta, hatch_distance, step_size, **kw(p))]
+    if hatch_pattern == "CrossedMeander":
+        return lambda lab, t, p: [hatching.meander(lab, t, center, ppm, hatch_angle + cross, hatch_distance, step_size,
+                                                   **kw(p)) for cross in (0, 90)]
+    if hatch_pattern == "Circular":
+        return lambda lab, t, p: [hatching.circular(lab, t, center, ppm, hatch_distance, step_size, rng=rng, **kw(p))]
+    if hatch_pattern == "Spiral":
+        return lambda lab, t, p: [hatching.spiral(lab, t, center, ppm, hatch_distance, step_size, **kw(p))]
+    if hatch_pattern == "Radial":
+        return lambda lab, t, p: [hatching.radial(lab, t, center, ppm, hatch_distance, step_size, **kw(p))]
+    return None
+
+
+def add_smart_hatching_checkbox(gui, grid, buttons, name):
+    """The Smart Hatching tick box above the action buttons of a section grid (the buttons move one row down)."""
+    checkbox = QtWidgets.QCheckBox("Smart Hatching", objectName=name)
+    checkbox.setToolTip("Smart Hatching: hatch the separate areas (clusters) of a colour one after the other "
+                        "instead of running every line over the whole image - much shorter travel moves. "
+                        "Hatch masks (Clustering) divide colours into further clusters.")
+    rows = [grid.getItemPosition(grid.indexOf(b)) for b in buttons]
+    row = min(r[0] for r in rows)
+    for button, (r, c, rs, cs) in zip(buttons, rows):
+        grid.removeWidget(button)
+        grid.addWidget(button, r + 1, c, rs, cs)
+    grid.addWidget(checkbox, row, 0, 1, grid.columnCount())
+    setattr(gui, name, checkbox)
+    return checkbox
 
 
 def _to_layer(color, line_collection):
@@ -93,6 +132,12 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
         self.hatch_dist_max_spinbox.setValue(700)
         self.cyl_rad_spinbox.setValue(100)
         self.hatch_precision_spinbox.setValue(0.01)  # P12.14: 10 um
+
+        # Smart Hatching (one tick box here, an independent one in the Automation section)
+        self.smart_hatching_checkbox = add_smart_hatching_checkbox(
+            gui, gui.hatch_grid, (gui.hatch_image_button, gui.load_db_hatch_settings_button), "smart_hatching_checkbox")
+        # Clustering section: () -> [(colour (r, g, b), bool mask (H, W) in image orientation)] of the active image
+        self.hatch_masks_provider = None
 
         # Connect signals to methods
         self.hatch_pattern_combobox.currentTextChanged.connect(self.update_angle_entry_state)
@@ -166,7 +211,9 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
                     angle_for_cluster_mid = (cluster_mid_x_rel_to_image_center/(2*radius_mm*np.pi) * 360) #*-1 #invert angle for correct rotation direction
                     ref_position = [0, 0, 0, angle_for_cluster_mid]  # x, y, z, rotation
                     cluster_center_for_hatch = [(cluster_matrix.shape[1]-1)/2, self.center_for_hatch[1], 0]
-                    hatch_data.hatch_clusters.append(HatchCluster(None, cluster_matrix, ref_position,cluster_center_for_hatch, radius_mm))
+                    strip = HatchCluster(None, cluster_matrix, ref_position, cluster_center_for_hatch, radius_mm)
+                    strip.pixel_offset = start_x  # (hatch masks are cut like the image)
+                    hatch_data.hatch_clusters.append(strip)
                 return hatch_data
         else:
             radius_mm = 0  # Not used for non-cylindrical hatching
@@ -190,16 +237,53 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
             hatch_mode=self.hatch_mode_combobox.currentText(),
             stepsize_mm=self.hatch_precision_spinbox.value(),
             random_seed=self.random_seed_spinbox.value(),
+            smart_hatching=self.smart_hatching_checkbox.isChecked(),
         )
         settings.update(overrides)
+        # hatch masks only cut colours into clusters with Smart Hatching (read here: GUI thread)
+        settings["hatch_masks"] = self.active_hatch_masks() if settings["smart_hatching"] else []
         return settings
+
+    def active_hatch_masks(self):
+        """[(colour, bool mask in image orientation)] of the Clustering section for the active image."""
+        if self.hatch_masks_provider is None:
+            return []
+        return [(tuple(int(v) for v in color), mask) for color, mask in self.hatch_masks_provider()]
+
+    def confirm_masks_without_smart_hatching(self, smart_hatching, enable_smart=None):
+        """Hatch masks exist but Smart Hatching is off: they would be ignored. Ask before hatching.
+        Returns "smart" (hatch with Smart Hatching), "plain" (hatch without the masks) or None (cancel)."""
+        if smart_hatching or not self.active_hatch_masks():
+            return "plain" if not smart_hatching else "smart"
+        box = QtWidgets.QMessageBox(self.gui)
+        box.setIcon(QtWidgets.QMessageBox.Icon.Information)
+        box.setWindowTitle("Hatch masks are not used")
+        box.setText("This image has hatch masks (Clustering), but Smart Hatching is off.\n\n"
+                    "Hatch masks only divide colours into clusters with Smart Hatching.")
+        smart = box.addButton("Use Smart Hatching", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        plain = box.addButton("Hatch without masks", QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(smart)
+        box.exec()
+        if box.clickedButton() is smart:
+            if enable_smart is not None:
+                enable_smart.setChecked(True)
+            return "smart"
+        if box.clickedButton() is plain:
+            return "plain"
+        return None
 
     def create_hatching(self, mode="manual", **overrides):
         """Start hatching in a worker thread. In automatic mode this blocks until the worker is done
         and returns True if a result was produced."""
+        if mode == "manual":
+            choice = self.confirm_masks_without_smart_hatching(self.smart_hatching_checkbox.isChecked(),
+                                                               self.smart_hatching_checkbox)
+            if choice is None:
+                return None
         settings = self.collect_hatch_settings(mode, **overrides)
 
-        self.progress_dialog = QProgressDialog("Hatching in progress...", "Cancel", 0, 100, self.gui)
+        self.progress_dialog= QProgressDialog("Hatching in progress...", "Cancel", 0, 100, self.gui)
         self.progress_dialog.setWindowTitle("Creating Hatch Pattern")
         self.progress_dialog.setModal(True)
 
@@ -228,7 +312,8 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
 
     def create_hatching_worker(self, mode="manual", db_color_palette=None, hatch_pattern=None, hatch_angle=None,
                                hatch_dist_mode="Fixed", hatch_dist_min=None, hatch_dist_max=None, cyl_rad_mm=None,
-                               hatch_mode=None, stepsize_mm=None, random_seed=0):
+                               hatch_mode=None, stepsize_mm=None, random_seed=0, smart_hatching=False,
+                               hatch_masks=()):
         """Runs in the worker thread: must not touch any widget."""
         try:
             self.get_handler_data()
@@ -248,7 +333,10 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
                 cluster_progress = (idx+1)/len(hatch_data.hatch_clusters)*100
                 #first get the colors of the cluster (as label image, transparent = -1)
                 labels, color_list = hatching.label_colors(hatch_cluster.input_matrix)
+                masks = self._cluster_masks(hatch_masks, hatch_cluster, labels.shape) if smart_hatching else {}
                 hatch_cluster.data = self.hatch_cluster(
+                    smart_hatching=smart_hatching,
+                    color_masks=masks,
                     labels = labels,
                     cluster_center_for_hatch = hatch_cluster.cluster_center_for_hatch,
                     mode=mode,
@@ -272,6 +360,8 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
                 hatch_data.type = "Image: database profile"
             else:
                 hatch_data.type = f"Image: {hatch_pattern} with {hatch_dist_mode} Lines"
+            if smart_hatching:
+                hatch_data.type += ", smart"
 
             #check if hatching was cancelled
             if self.hatching_cancelled:
@@ -286,6 +376,16 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
             log.exception("Error hatching clusters")
             self._hatch_error = str(e)
             return None
+
+    def _cluster_masks(self, hatch_masks, hatch_cluster, shape):
+        """{colour: [bool masks]} cut and flipped like the hatch cluster's image (row 0 = bottom row)."""
+        offset = getattr(hatch_cluster, "pixel_offset", 0)
+        out = {}
+        for color, mask in hatch_masks or ():
+            flipped = np.flipud(np.asarray(mask, dtype=bool))[:, offset:offset + shape[1]]
+            if flipped.shape == shape and flipped.any():
+                out.setdefault(tuple(color), []).append(flipped)
+        return out
 
     def _report_progress(self, value):
         """Emit progress (0-100) only when it increased, to keep signal traffic low."""
@@ -341,9 +441,12 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
                 parser.apply_db_parameters(param, palette)
         return param
 
-    def hatch_cluster(self, labels, cluster_center_for_hatch, mode="manual", color_list=None, hatch_pattern="RandomMeander", hatch_angle=90, hatch_dist_mode="ColorRanged", hatch_dist_min=300, hatch_dist_max=700, cyl_rad_mm = 100, hatch_mode = "Flat", stepsize_mm = 0.1, db_color_palette=None, cluster_progress=0, rng=random):
-        """Hatch every colour of one cluster. labels: label image from hatching.label_colors, color_list: its colours."""
+    def hatch_cluster(self, labels, cluster_center_for_hatch, mode="manual", color_list=None, hatch_pattern="RandomMeander", hatch_angle=90, hatch_dist_mode="ColorRanged", hatch_dist_min=300, hatch_dist_max=700, cyl_rad_mm = 100, hatch_mode = "Flat", stepsize_mm = 0.1, db_color_palette=None, cluster_progress=0, rng=random, smart_hatching=False, color_masks=None):
+        """Hatch every colour of one cluster. labels: label image from hatching.label_colors, color_list: its colours.
+        smart_hatching: the separate clusters of a colour one after the other (core.smart_hatch), color_masks:
+        {colour: [bool masks]} hatch masks that cut a colour into further clusters."""
         hatched_cluster = []
+        position = None  # Smart Hatching: where the laser is (mm), the next cluster is the nearest
         cyl_rad = cyl_rad_mm * self.pixel_per_mm
         center = cluster_center_for_hatch
         step_size = stepsize_mm * self.pixel_per_mm  # Step size in pixels
@@ -372,27 +475,31 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
                 self._report_progress(np.ceil((done + fraction) / len(color_list) * cluster_progress))
                 return self.hatching_cancelled
 
-            args = (labels, color_index, center, self.pixel_per_mm)
-            kwargs = dict(hatch_mode=hatch_mode, cyl_rad=cyl_rad, progress=progress)
-            if hatch_pattern == "FixedMeander":
-                line_collections = [hatching.meander(*args, hatch_angle, hatch_distance, step_size, **kwargs)]
-            elif hatch_pattern == "RandomMeander":
-                theta = np.floor(rng.uniform(0, 180))  # one random angle per colour
-                line_collections = [hatching.meander(*args, theta, hatch_distance, step_size, **kwargs)]
-            elif hatch_pattern == "CrossedMeander":
-                line_collections = [hatching.meander(*args, hatch_angle + cross, hatch_distance, step_size, **kwargs) for cross in (0, 90)]
-            elif hatch_pattern == "Circular":
-                line_collections = [hatching.circular(*args, hatch_distance, step_size, rng=rng, **kwargs)]
-            elif hatch_pattern == "Spiral":
-                line_collections = [hatching.spiral(*args, hatch_distance, step_size, **kwargs)]
-            elif hatch_pattern == "Radial":
-                line_collections = [hatching.radial(*args, hatch_distance, step_size, **kwargs)]
-            else:
+            make = _pattern(hatch_pattern, hatch_angle, hatch_distance, step_size, center, self.pixel_per_mm,
+                            hatch_mode, cyl_rad, rng)
+            if make is None:
                 log.warning("Unknown hatch pattern %r", hatch_pattern)
                 continue
-            if any(lines is None for lines in line_collections):  # cancelled
-                return None
-            hatched_cluster.extend(_to_layer(color, lines) for lines in line_collections)
+            if smart_hatching:
+                # the same lines, cluster after cluster (hatch masks: every mask section gets its own label, so the
+                # lines are cut at the mask edges)
+                masks = (color_masks or {}).get(tuple(int(v) for v in color), [])
+                section_labels, targets = smart_hatch.split_sections(labels, color_index, masks)
+                passes = None
+                for k, target in enumerate(targets):
+                    result = make(section_labels, target,
+                                  lambda f, k=k: progress((k + f) / len(targets)))
+                    if result is None or any(lines is None for lines in result):  # cancelled
+                        return None
+                    passes = result if passes is None else [a + b for a, b in zip(passes, result)]
+                ordered, position = smart_hatch.smart_order(passes, section_labels, targets, center,
+                                                            self.pixel_per_mm, position)
+                hatched_cluster.append(_to_layer(color, ordered))
+            else:
+                line_collections = make(labels, color_index, progress)
+                if any(lines is None for lines in line_collections):  # cancelled
+                    return None
+                hatched_cluster.extend(_to_layer(color, lines) for lines in line_collections)
 
             # Update progress bar
             self._report_progress(np.ceil((color_index + 1) / len(color_list) * cluster_progress))

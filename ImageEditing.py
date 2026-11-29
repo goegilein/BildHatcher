@@ -475,7 +475,7 @@ class ImageColorer(MaskTools, QtCore.QObject):
         #Event callbacks for handling gui interactions
         self.event_handler.add_canvas_event_callback(self.trigger_canvas_event)
         self.event_handler.add_global_event_callback(self.trigger_global_event)
-        self.data_handler.image_shape_changed_callback_list.append(self.reset_masks)  # B17
+        self.data_handler.image_shape_changed_callback_list.append(self.fit_masks_to_image)  # B17
         self.data_handler.add_image_resized_callback(self.refresh_mask_outlines)  # B17: pixel size changed
 
 
@@ -970,8 +970,9 @@ class ImageColorer(MaskTools, QtCore.QObject):
         self.stroke = Brush.Stroke(self.pen_size, self._pixel_under(event))
         self.current_path = self.stroke.path()
 
-        #add as Children of the image item so they move with it and are clipped to its shape
-        self.temp_path_item = QGraphicsPathItem(self.current_path, self.gui.image_item)
+        # in the clip layer of the image item: they move with it and are cut at the image edge
+        self.temp_path_item = QGraphicsPathItem(self.current_path,
+                                                getattr(self.gui, "image_clip_layer", None) or self.gui.image_item)
         self.temp_path_item.setPen(QPen(Qt.PenStyle.NoPen))  # the painted pixels are filled, not stroked
         self.temp_path_item.setBrush(self.pixel_pen.brush())
         self.temp_path_item.erases = self.erasing

@@ -844,6 +844,41 @@ class MaskTools:
         self.data_handler.mask_overlays.clear()
         self.update_lift_controls()
 
+    def fit_masks_to_image(self):
+        """B17: the pixel dimensions of the image changed.
+        Another image became active: the masks come along, as between images of the same size - every mask pixel
+        stays where it is (cut at the edge of a smaller image); lifted masks float on and are imprinted into the new
+        image. The same image changed its size (resize, turn, crop): its masks no longer fit and are dropped -
+        lifted masks keep floating, their pixels are never lost."""
+        image = self.data_handler.image_matrix
+        if image is None:
+            self.reset_masks()
+            return
+        shape = image.shape[:2]
+        switching = getattr(self.data_handler, "switching_document", False)
+        selected = self.editing_mask_index if switching else -1  # nothing is dropped: the selection stays
+        self.deselect_mask()
+        self.cancel_mask_drawing()
+        infos, masks, overlays = self.data_handler.mask_info, self.data_handler.masks_list, self.data_handler.mask_overlays
+        for index in range(len(infos) - 1, -1, -1):
+            if switching or self.is_lifted(index):
+                if index < len(masks):
+                    masks[index] = _fit_matrix(masks[index], shape)
+                continue
+            infos.pop(index)
+            if index < len(masks):
+                masks.pop(index)
+            if index < len(overlays):
+                if overlays[index].scene() is not None:
+                    overlays[index].scene().removeItem(overlays[index])
+                overlays.pop(index)
+        self.clear_edit_handles()
+        self.update_masks_list_widget()
+        self.refresh_mask_outlines()
+        if 0 <= selected < self.masks_list_widget.count():
+            self.masks_list_widget.setCurrentRow(selected)
+        self.update_lift_controls()
+
     def get_background_mask(self):
         """
         Get the mask matrix containing all pixels NOT covered by any other masks.
@@ -940,7 +975,7 @@ class MaskTools:
         inside = mask[y0:y1, x0:x1] == 1
         crop[inside] = image[y0:y1, x0:x1][inside]
         self._lift_counter = getattr(self, "_lift_counter", 0) + 1
-        self._create_lift_items(index, crop, (int(x0), int(y0)), (0, 0), self._lift_counter, 0.0)
+        self._create_lift_items(index, crop, (int(x0), int(y0)), (0, 0), self._lift_counter, 0.0, inside)
         before_image = image.copy()
         hole = image.copy()
         hole[mask == 1] = image_doc.TRANSPARENT  # the place is free as soon as the mask is lifted
@@ -1057,7 +1092,9 @@ class MaskTools:
             return (x1 + dx, y1 + dy, x2 + dx, y2 + dy)
         return [(px + dx, py + dy) for px, py in info['coords']]
 
-    def _create_lift_items(self, index, crop, origin, offset, order, rotation=0.0):
+    def _create_lift_items(self, index, crop, origin, offset, order, rotation=0.0, inside=None):
+        """inside: bool array of the crop's size, the pixels of the mask (kept with the lift: the mask matrix is
+        of the image size and may be cut when the lifted mask is carried into a smaller image)."""
         info = self.data_handler.mask_info[index]
         x0, y0 = origin
         h, w = crop.shape[:2]
@@ -1066,7 +1103,9 @@ class MaskTools:
         pixels.setTransformOriginPoint(QtCore.QPointF(x0 + w / 2, y0 + h / 2))  # turns about the mask centre
         pixels.setPos(*offset)
         pixels.setRotation(rotation)
-        info['lift'] = {'crop': crop, 'origin': (x0, y0), 'order': order, 'pixels': pixels}
+        if inside is None:
+            inside = np.ones((h, w), bool)
+        info['lift'] = {'crop': crop, 'origin': (x0, y0), 'order': order, 'pixels': pixels, 'inside': inside}
         self._place_frame(index)
 
     def _remove_lift_items(self, index):
@@ -1126,7 +1165,7 @@ class MaskTools:
         sx = np.floor(ox + cos * rx + sin * ry + 1e-9).astype(int) - x0   # turned back into the crop
         sy = np.floor(oy - sin * rx + cos * ry + 1e-9).astype(int) - y0
         ok = (sx >= 0) & (sx < cw) & (sy >= 0) & (sy < ch)
-        ok[ok] = mask[(sy + y0)[ok], (sx + x0)[ok]] == 1         # only pixels of the mask itself
+        ok[ok] = lift['inside'][sy[ok], sx[ok]]                   # only pixels of the mask itself
         return qy[ok], qx[ok], sy[ok], sx[ok]
 
     def _transform_mask_info(self, index, lift):
@@ -1179,7 +1218,8 @@ class MaskTools:
             lift = info.get('lift')
             lift_state = None if lift is None else {'crop': lift['crop'], 'origin': lift['origin'],
                                                      'order': lift['order'], 'offset': self._lift_offset(lift),
-                                                     'rotation': lift['pixels'].rotation()}
+                                                     'rotation': lift['pixels'].rotation(),
+                                                     'inside': lift['inside']}
             coords = info['coords'] if info['type'] != 'polygon' else list(info['coords'])
             snapshot.append((info, self.data_handler.masks_list[index].copy(), coords, lift_state, info['type']))
         return snapshot
@@ -1190,13 +1230,14 @@ class MaskTools:
             if index is None:  # the mask was deleted meanwhile
                 continue
             self._remove_lift_items(index)
-            self.data_handler.masks_list[index] = mask.copy()
+            image = self.data_handler.image_matrix  # the mask may come from an image of another size
+            self.data_handler.masks_list[index] = mask.copy() if image is None else _fit_matrix(mask, image.shape[:2])
             info['type'] = mask_type
             info['coords'] = coords if mask_type != 'polygon' else list(coords)
             self._match_overlay_type(index)
             if lift_state is not None:
                 self._create_lift_items(index, lift_state['crop'], lift_state['origin'], lift_state['offset'],
-                                        lift_state['order'], lift_state['rotation'])
+                                        lift_state['order'], lift_state['rotation'], lift_state.get('inside'))
         self.refresh_mask_outlines()
         self.update_masks_list_widget_keep_selection(self.editing_mask_index)
         self.update_lift_controls()
@@ -1217,6 +1258,16 @@ class MaskTools:
 
 LIFT_COLOR = "#FF6D00"           # lifted masks: bright orange frame
 LIFT_SELECTED_COLOR = "#C43C00"  # the selected lifted mask: darker
+
+
+def _fit_matrix(mask, shape):
+    """The mask matrix for an image of `shape` (h, w): every pixel stays where it is, cut or filled up with 0."""
+    if mask.shape[:2] == tuple(shape):
+        return mask.copy()
+    out = np.zeros(tuple(shape) + mask.shape[2:], mask.dtype)
+    h, w = min(shape[0], mask.shape[0]), min(shape[1], mask.shape[1])
+    out[:h, :w] = mask[:h, :w]
+    return out
 
 
 def _pixmap(rgba):

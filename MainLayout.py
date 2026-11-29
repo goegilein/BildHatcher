@@ -25,6 +25,7 @@ GROUPS = {
     ]),
     "Hatching": ("group-hatching", [
         ("Hatch", "Image hatching and contours / outlines", "hatch_frame"),
+        ("Clustering", "Clustering: hatch masks divide colours into clusters for Smart Hatching", "clustering_frame"),
         ("Cutting", "Cutting: draw single laser paths (lines, shapes) and use them as hatch", "cutting_frame"),
         ("Tests", "Test structures", "testStruc_frame"),
         ("Export", "Build NC data: process blocks and export", "export_frame"),

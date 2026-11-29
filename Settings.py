@@ -30,6 +30,8 @@ HATCHING_SETTINGS = {
     'cyl_rad': 'cyl_rad_spinbox',
     'hatch_precision': 'hatch_precision_spinbox',
     'random_seed': 'random_seed_spinbox',
+    'smart_hatching': 'smart_hatching_checkbox',
+    'automatic_smart_hatching': 'automatic_smart_hatching_checkbox',
     'contour_source': 'contour_source_combobox',
     'laser_mode': 'laser_mode_combobox',
     'max_power': 'max_power_spinbox',
@@ -96,6 +98,8 @@ class Settings:
                         widget.setCurrentText(value)
                     else:
                         log.warning("Setting %s: unknown option %r", key, value)
+                elif isinstance(widget, QtWidgets.QAbstractButton):  # tick boxes
+                    widget.setChecked(bool(value))
                 else:
                     widget.setValue(value)
             except Exception as e:
@@ -106,7 +110,12 @@ class Settings:
         for key, widget_name in keys.items():
             widget = getattr(self.gui, widget_name)
             # B19: comboboxes are stored by text, indices break when the item list changes
-            settings[key] = widget.currentText() if isinstance(widget, QtWidgets.QComboBox) else widget.value()
+            if isinstance(widget, QtWidgets.QComboBox):
+                settings[key] = widget.currentText()
+            elif isinstance(widget, QtWidgets.QAbstractButton):  # tick boxes
+                settings[key] = widget.isChecked()
+            else:
+                settings[key] = widget.value()
         return settings
 
     def save_config(self):

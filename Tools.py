@@ -405,6 +405,11 @@ class DeleteHotkey:
             return None
         c = self.c
         mask_list = self.gui.masks_list_widget
+        if QtWidgets.QApplication.focusWidget() is self.gui.cluster_mask_list_widget:  # hatch masks (Clustering)
+            if c.clustering.selected_rows():
+                c.clustering.delete_selected()
+                return "hatch masks"
+            return None
         if QtWidgets.QApplication.focusWidget() is not mask_list:
             selected = self.gui.image_scene.selectedItems()
             text_and_shapes = [i for i in selected if i in c.overlay_store.all_items()]
@@ -423,8 +428,8 @@ class DeleteHotkey:
 
 class SingleActiveTool:
     """Only one canvas tool at a time. Choosing a tool ends the active one of another kind:
-    colour and mask tools (they already exclude each other), add text, add geometry, cutting shapes, set the hatch
-    centre in the image."""
+    colour and mask tools (they already exclude each other), add text, add geometry, cutting shapes, hatch masks
+    (Clustering), set the hatch centre in the image."""
 
     COLOR_TOOL_BUTTONS = ("toggle_draw_button", "flood_fill_button", "replace_color_button",
                           "pick_color_from_image_button", "rectangle_mask_button", "ellipse_mask_button",
@@ -443,13 +448,16 @@ class SingleActiveTool:
             "center": ([gui.set_image_center_button],
                        lambda: self._uncheck(gui.set_image_center_button, lambda on: mover.toggle_set_image_center())),
             "cutting": (list(gui.cut_shape_buttons.values()), lambda: c.cutting.set_draw_shape(None)),
+            "clustering": (list(gui.cluster_shape_buttons.values()), lambda: c.clustering.end_tools()),
         }
         for name, (buttons, _) in self.groups.items():
-            if name == "cutting":
-                continue  # (its buttons change with blocked signals: it reports itself)
+            if name in ("cutting", "clustering"):
+                continue  # (their buttons change with blocked signals: they report themselves)
             for button in buttons:
                 button.toggled.connect(lambda on, n=name: on and self.activated(n))
         c.cutting.on_tool_activated = lambda: self.activated("cutting")
+        c.clustering.on_tool_activated = lambda: self.activated("clustering")
+        c.clustering.other_tool_active = lambda: any(g != "clustering" for g in self.active())
 
     @staticmethod
     def _uncheck(button, set_mode):
@@ -483,4 +491,6 @@ class SingleActiveTool:
             found.append("center")
         if c.cutting.draw_shape:
             found.append("cutting")
+        if c.clustering.draw_shape or c.clustering.edit_mode:
+            found.append("clustering")
         return found

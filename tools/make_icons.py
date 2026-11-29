@@ -552,6 +552,13 @@ def grid(crossed=False):
     return svg(*lines, eye(16.8, 18, 10.4, crossed))
 
 
+def clusters():
+    """Smart Hatching clusters: separate areas in their own colours, one cut in two by a dashed hatch mask."""
+    return svg(ellipse(6.5, 7, 4.6, 3.8, RED, INK, 1.3), circle(17.5, 6.5, 3.6, BLUE, INK, 1.3),
+               path("M 3 17 Q 3 13 8 13.5 L 21 14 Q 22 18.5 18 20.5 L 6 20.5 Q 3 20.5 3 17 Z", GREEN, INK, 1.3),
+               line([(12.5, 11.5), (12.5, 22.5)], MASK, 1.6, DASH))
+
+
 def image_size():
     """A square with a double arrow below (width) and one on the right (height)."""
     return svg(rect(2.5, 2.5, 13, 13, SKY, INK, 1.6, 0.8),
@@ -949,6 +956,7 @@ ICONS = {
     "group-image": lambda: svg(picture(2, 3.5, 20, 17)),
     "group-image-edit": image_edit,
     "image-size": image_size,
+    "clusters": clusters,
     "image-center": lambda: svg(crosshair(12, 12, 6.2)),
     "group-text": group_text,
     "group-hatching": lambda: svg(hatch_square()),
