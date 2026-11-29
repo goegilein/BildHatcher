@@ -8,6 +8,7 @@ import math
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+import Brush
 import icons
 import theme
 
@@ -119,12 +120,9 @@ TRANSPARENT_PAINT = "E0E0E0"  # paint colour shown for the transparent "colour"
 
 
 def pen_footprint(x, y, width):
-    """Image pixels a pen stroke of `width` covers around pixel (x, y): (left, top, size).
-
-    The pen draws through pixel centres with square caps and no antialiasing; that covers a width x width square
-    starting (width - 1) // 2 pixels left of / above the pixel (measured, see tests)."""
+    """Bounding box (left, top, size) of the round pen tip (Brush.disc) on image pixel (x, y)."""
     width = max(int(width), 1)
-    offset = (width - 1) // 2
+    offset = Brush.offset(width)
     return x - offset, y - offset, width
 
 
@@ -230,9 +228,7 @@ class CanvasCursors:
             return
         scene_pos = self.gui.image_canvas.mapToScene(viewport_pos)
         pos = self.gui.image_item.mapFromScene(scene_pos)
-        left, top, size = pen_footprint(math.floor(pos.x()), math.floor(pos.y()), self.gui.pen_width_spinbox.value())
-        path = QtGui.QPainterPath()
-        path.addRect(QtCore.QRectF(left, top, size, size))
+        path = Brush.footprint_outline(math.floor(pos.x()), math.floor(pos.y()), self.gui.pen_width_spinbox.value())
         for item in self._footprint_items():
             item.setPath(path)
             item.show()
