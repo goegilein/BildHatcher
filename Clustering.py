@@ -83,7 +83,7 @@ def build_section(gui):
     shapes.setSpacing(4)
     gui.cluster_shape_buttons = {}
     for shape, label, _ in SHAPE_BUTTONS:
-        how = "click the corners; double click, right click or a click on the first corner closes it" \
+        how = "click the corners; double click, right click or a click on the first corner closes it; Backspace removes the last corner" \
             if shape == "polygon" else "drag on the image"
         button = _icon_button(f"cluster_{shape}_button", f"Draw a {label.lower()} hatch mask ({how})", checkable=True)
         shapes.addWidget(button)
@@ -159,6 +159,7 @@ class ClusteringManager(QtCore.QObject):
         self.on_tool_activated = None  # set by Tools.SingleActiveTool
         self._start = None             # rectangle / ellipse: pixel where the drag started
         self._polygon = []             # polygon: its corners so far
+        self._cursor = None            # polygon: the pixel under the mouse (the preview's open end)
         self._preview = None           # the shape being drawn
         self._outlines = []
         self._cluster_item = None
@@ -615,7 +616,7 @@ class ClusteringManager(QtCore.QObject):
         self._select_row(drag["row"])
 
     def _cancel_drawing(self):
-        self._start, self._polygon = None, []
+        self._start, self._polygon, self._cursor = None, [], None
         if self._preview is not None:
             self._clear_items([self._preview])
             self._preview = None
@@ -674,8 +675,9 @@ class ClusteringManager(QtCore.QObject):
     def _polygon_event(self, event, kind):
         Type = QtCore.QEvent.Type
         if kind == Type.MouseMove:
+            self._cursor = self._pixel(event)
             if self._polygon:
-                self._show_preview(_polyline_path(self._polygon + [self._pixel(event)]))
+                self._show_preview(_polyline_path(self._polygon + [self._cursor]))
             return bool(self._polygon) or None
         if kind == Type.MouseButtonRelease:
             return True
@@ -699,6 +701,18 @@ class ClusteringManager(QtCore.QObject):
         view = self.gui.image_canvas.mapFromScene(scene)
         delta = event.position() - QtCore.QPointF(view)
         return (delta.x() ** 2 + delta.y() ** 2) ** 0.5 <= CLOSE_DISTANCE_PX
+
+    def remove_last_point(self):
+        """Backspace while drawing a polygon: its last corner is taken back."""
+        if not self._polygon:
+            return False
+        self._polygon.pop()
+        if self._polygon:
+            self._show_preview(_polyline_path(self._polygon + ([self._cursor] if self._cursor else [])))
+        elif self._preview is not None:
+            self._clear_items([self._preview])
+            self._preview = None
+        return True
 
     def finish_polygon(self):
         points = list(self._polygon)

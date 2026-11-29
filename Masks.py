@@ -67,6 +67,8 @@ class MaskTools:
         self.ellipse_mask_button.clicked.connect(lambda: self.set_single_toggle_state('mask_drawing_on'))
             
         self.polygon_mask_button = gui.polygon_mask_button
+        self.polygon_mask_button.setToolTip("Polygon mask (click the corners; double click, right click or a click on "
+                                            "the first corner closes it; Backspace removes the last corner)")
         self.polygon_mask_button.clicked.connect(lambda: self.set_single_toggle_state('mask_drawing_on'))
         self.polygon_mask_button.toggled.connect(self.finish_polygon_mask)
         
@@ -283,54 +285,72 @@ class MaskTools:
         self.mask_start_point_scene = None
         self.mask_obj = None
 
+    # Polygon masks are drawn as the hatch masks (Clustering): click the corners; a click on the first corner,
+    # a double click, a right click or Return closes the polygon (and ends the tool), Backspace takes the last
+    # corner back, Esc cancels. The preview runs from the last corner to the mouse.
+    def _event_pixel(self, event):
+        return self.data_handler.canvas_to_image_coords(event.position().x(), event.position().y())
+
     def add_polygon_point(self, event):
-        """Add a point to the polygon mask."""
-        x_canvas = event.position().x()
-        y_canvas = event.position().y()
-        
-        # Convert to image coordinates
-        x_img, y_img = self.data_handler.canvas_to_image_coords(x_canvas, y_canvas)
-        
-        # Add point to the list
-        self.polygon_points.append((x_img, y_img))
-        
-        # Update preview
+        """Left click with the polygon tool: a new corner - or, on the first corner, close the polygon."""
+        if len(self.polygon_points) >= 3 and self._near_first_polygon_point(event):
+            self.close_polygon()
+            return
+        point = self._event_pixel(event)
+        if not self.polygon_points or self.polygon_points[-1] != point:
+            self.polygon_points.append(point)
+        self._polygon_cursor = point
         self.update_polygon_preview()
-    
+
+    def polygon_mouse_moved(self, event):
+        """The open end of the preview follows the mouse."""
+        self._polygon_cursor = self._event_pixel(event)
+        if self.polygon_points:
+            self.update_polygon_preview()
+
+    def _near_first_polygon_point(self, event):
+        x, y = self.polygon_points[0]
+        scene = QtCore.QPointF(*self.data_handler.image_to_scene_coords(x, y))
+        view = self.gui.image_canvas.mapFromScene(scene)
+        delta = event.position() - QtCore.QPointF(view)
+        return (delta.x() ** 2 + delta.y() ** 2) ** 0.5 <= POLYGON_CLOSE_DISTANCE_PX
+
+    def close_polygon(self):
+        """Finish the polygon mask and end the polygon tool (unchecking it finishes the polygon)."""
+        if self.polygon_mask_button.isChecked():
+            self.set_single_toggle_state('')  # all tools off; the polygon button's toggle finishes the mask
+        else:
+            self.finish_polygon_mask()
+
     def remove_last_polygon_point(self):
         """Remove the last point added to the polygon."""
         if self.polygon_points:
             self.polygon_points.pop()
             self.update_polygon_preview()
+            return True
+        return False
 
     def update_polygon_preview(self):
-        """Update the visual preview of the polygon being drawn."""
+        """Update the visual preview of the polygon being drawn: its corners and the line to the mouse."""
         # Remove old preview if exists
         if self.polygon_preview_item is not None:
             self.gui.image_scene.removeItem(self.polygon_preview_item)
             self.polygon_preview_item = None
-        
-        if len(self.polygon_points) < 2:
+
+        points = list(self.polygon_points)
+        cursor = getattr(self, "_polygon_cursor", None)
+        if points and cursor is not None and cursor != points[-1]:
+            points.append(cursor)
+        if len(points) < 2:
             return
-        
+
         # Convert image coordinates to scene coordinates
-        scene_points = []
-        for x_img, y_img in self.polygon_points:
-            x_scene, y_scene = self.data_handler.image_to_scene_coords(x_img, y_img)
-            scene_points.append(QtCore.QPointF(x_scene, y_scene))
-        
-        # If we have 3+ points, draw a closed polygon
-        if len(scene_points) >= 3:
-            polygon = QtGui.QPolygonF(scene_points)
-            self.polygon_preview_item = QtWidgets.QGraphicsPolygonItem(polygon)
-        else:
-            # Draw lines connecting the points
-            path = QtGui.QPainterPath()
-            path.moveTo(scene_points[0])
-            for point in scene_points[1:]:
-                path.lineTo(point)
-            self.polygon_preview_item = QtWidgets.QGraphicsPathItem(path)
-        
+        scene_points = [QtCore.QPointF(*self.data_handler.image_to_scene_coords(x, y)) for x, y in points]
+        path = QtGui.QPainterPath()
+        path.addPolygon(QtGui.QPolygonF(scene_points))  # open: closed by a click on the first corner
+        self.polygon_preview_item = QtWidgets.QGraphicsPathItem(path)
+        self.polygon_preview_item.setAcceptedMouseButtons(QtCore.Qt.MouseButton.NoButton)
+
         # Style the preview
         pen = QtGui.QPen(QtCore.Qt.GlobalColor.cyan)
         pen.setStyle(QtCore.Qt.PenStyle.DashLine)
@@ -410,6 +430,7 @@ class MaskTools:
         self.mask_start_point_scene = None
         self.mask_obj = None
         self.polygon_points = []
+        self._polygon_cursor = None
 
     def add_mask_done(self):
         """A new mask was appended: list it and select it (it is the one the user wants to edit / move next)."""
@@ -1258,6 +1279,9 @@ class MaskTools:
 
 LIFT_COLOR = "#FF6D00"           # lifted masks: bright orange frame
 LIFT_SELECTED_COLOR = "#C43C00"  # the selected lifted mask: darker
+
+
+POLYGON_CLOSE_DISTANCE_PX = 10  # a click this close (screen pixels) to the first corner closes the polygon
 
 
 def _fit_matrix(mask, shape):

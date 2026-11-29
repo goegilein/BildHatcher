@@ -27,6 +27,7 @@ GROUPS = {
         ("Hatch", "Image hatching and contours / outlines", "hatch_frame"),
         ("Clustering", "Clustering: hatch masks divide colours into clusters for Smart Hatching", "clustering_frame"),
         ("Cutting", "Cutting: draw single laser paths (lines, shapes) and use them as hatch", "cutting_frame"),
+        ("Puzzler", "Puzzler: a puzzle over the whole image (jigsaw or polygons) to cut", "puzzler_frame"),
         ("Tests", "Test structures", "testStruc_frame"),
         ("Export", "Build NC data: process blocks and export", "export_frame"),
     ]),
@@ -367,6 +368,7 @@ def build(gui, c):
     c.tools = Tools.ToolController(gui, c.image_colorer)  # P9.10: hotkeys D F R P C T + indicator
     c.single_tool = Tools.SingleActiveTool(gui, c)  # one canvas tool at a time: a new one ends the old one
     c.delete_key = Tools.DeleteHotkey(gui, c)  # Del: delete the selected overlays / mask
+    c.polygon_backspace = Tools.PolygonBackspace(gui, c)  # Backspace: last polygon corner back
     c.tools.add_indicator(gui.toolBar, before=c.tool_slot)
     c.canvas_cursors = Tools.CanvasCursors(gui, c.image_colorer, c.event_handler)  # P11: tool cursors, pen outline
     c.tool_wheel = Tools.ToolWheel(c.tools, gui.image_canvas.viewport(), c.event_handler)  # P9.11

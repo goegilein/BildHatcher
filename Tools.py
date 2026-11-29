@@ -426,10 +426,33 @@ class DeleteHotkey:
         return None
 
 
+class PolygonBackspace:
+    """Backspace while a polygon is drawn (colour mask or hatch mask): its last corner is taken back.
+    Typing in a field keeps Backspace for the text."""
+
+    def __init__(self, gui, c):
+        self.gui, self.c = gui, c
+        self.shortcut = QtGui.QShortcut(QtGui.QKeySequence(QtCore.Qt.Key.Key_Backspace), gui)
+        self.shortcut.setContext(QtCore.Qt.ShortcutContext.WindowShortcut)  # main window only, not in dialogs
+        self.shortcut.activated.connect(self.remove_last_point)
+
+    def remove_last_point(self):
+        """Returns which polygon lost a corner: "mask", "hatch mask" or None."""
+        if typing_focus():
+            return None
+        colorer = self.c.image_colorer
+        if colorer.mask_drawing_on and colorer.mask_shape_mode == "polygon":
+            return "mask" if colorer.remove_last_polygon_point() else None
+        clustering = getattr(self.c, "clustering", None)
+        if clustering is not None and clustering.draw_shape == "polygon":
+            return "hatch mask" if clustering.remove_last_point() else None
+        return None
+
+
 class SingleActiveTool:
     """Only one canvas tool at a time. Choosing a tool ends the active one of another kind:
     colour and mask tools (they already exclude each other), add text, add geometry, cutting shapes, hatch masks
-    (Clustering), set the hatch centre in the image."""
+    (Clustering), set the hatch centre in the image. Esc ends the active tool (a shape being drawn is dropped)."""
 
     COLOR_TOOL_BUTTONS = ("toggle_draw_button", "flood_fill_button", "replace_color_button",
                           "pick_color_from_image_button", "rectangle_mask_button", "ellipse_mask_button",
@@ -458,6 +481,31 @@ class SingleActiveTool:
         c.cutting.on_tool_activated = lambda: self.activated("cutting")
         c.clustering.on_tool_activated = lambda: self.activated("clustering")
         c.clustering.other_tool_active = lambda: any(g != "clustering" for g in self.active())
+        self.escape_shortcut = QtGui.QShortcut(QtGui.QKeySequence(QtCore.Qt.Key.Key_Escape), gui)
+        self.escape_shortcut.setContext(QtCore.Qt.ShortcutContext.WindowShortcut)  # main window only, not dialogs
+        self.escape_shortcut.activated.connect(self.escape)
+
+    def escape(self):
+        """Esc: the open tool wheel closes; otherwise the active tool ends - a mask, cut or hatch mask being drawn
+        is dropped, not finished. Returns the ended tool groups."""
+        wheel = getattr(self.c, "tool_wheel", None)
+        if wheel is not None and wheel.isVisible():
+            wheel.close_wheel(select=False)
+            return ["tool wheel"]
+        colorer = self.c.image_colorer
+        colorer.cancel_mask_drawing()  # before the polygon tool is unchecked (unchecking finishes the polygon)
+        ended = self.active()
+        if getattr(colorer, "limit_color_choose_on", False):  # picking the limit colour of the fill
+            colorer.limit_color_choose_on = False
+            ended.append("limit color")
+        self._switching = True
+        try:
+            for name in self.active():
+                self.groups[name][1]()
+        finally:
+            self._switching = False
+        self.gui.image_canvas.viewport().setCursor(QtCore.Qt.CursorShape.ArrowCursor)
+        return ended
 
     @staticmethod
     def _uncheck(button, set_mode):

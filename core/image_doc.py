@@ -73,6 +73,7 @@ class ImageDocument:
     center: Optional[list] = None          # hatch centre (x, y) in image pixels; None: the middle of the image
     center_shape: Optional[tuple] = None   # (H, W) of the image the centre was set for
     hatch_masks: list = field(default_factory=list)  # Clustering: core.hatch_masks dicts (never change the image)
+    puzzle: Optional[dict] = None  # Puzzler: {"mode", "pieces", "seed"} - the cut lines span the whole image
 
     def __post_init__(self):
         # normalize() copies, so edits can never leak into the restore state

@@ -25,6 +25,7 @@ import EventHandling
 import TextandGeometries
 import Cutting
 import Clustering
+import Puzzler
 from PathManager import get_gui_file_path, get_base_dir, USER_DIR
 import CustomUiElements  # noqa: F401  # this import is necessary to register custom ui elements for compilation
 
@@ -135,6 +136,8 @@ def create_components(gui):
     c.cutting = Cutting.CuttingManager(c.data_handler, gui, c.event_handler, c.image_hatcher)
     Clustering.build_section(gui)  # hatch masks for Smart Hatching (Hatching group)
     c.clustering = Clustering.ClusteringManager(c.data_handler, gui, c.event_handler, c.image_hatcher)
+    Puzzler.build_section(gui)  # a puzzle over the whole image, cut by the laser (Hatching group)
+    c.puzzler = Puzzler.PuzzlerManager(c.data_handler, gui, c.image_hatcher)
     c.hatch_line_plotter = Plotting.HatchLinePlotter(c.data_handler, gui)
     c.test_structure = TestStructures.Teststructures(c.data_handler, gui)
     c.parser = Parsing.Parser(c.data_handler, gui)

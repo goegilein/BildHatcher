@@ -57,7 +57,7 @@ def to_mm(points, center, pixel_per_mm):
 
 def write_dxf(path, entities):
     """Write the cut shapes as a DXF (mm). entities: dicts with "shape" and, in mm (toolpath coordinates),
-    "points" (outline, for lines / polygons) or "center", "axis_x", "axis_y" (ellipse: centre and the two half axes
+    "points" (outline, for lines / polygons / open polylines) or "center", "axis_x", "axis_y" (ellipse: centre and the two half axes
     as vectors). Ellipses are written as true ELLIPSE entities, lines as LINE, the polygons as closed LWPOLYLINE."""
     doc = ezdxf.new("R2010")
     doc.units = ezdxf.units.MM
@@ -75,6 +75,10 @@ def write_dxf(path, entities):
         elif e["shape"] == "line":
             p = np.asarray(e["points"], float)
             msp.add_line(tuple(p[0]), tuple(p[-1]))
+        elif e["shape"] == "polyline":  # open, or closed if it ends at its start (Puzzler)
+            p = np.asarray(e["points"], float)
+            closed = len(p) > 2 and np.allclose(p[0], p[-1])
+            msp.add_lwpolyline([tuple(v) for v in (p[:-1] if closed else p)], close=closed)
         else:
             p = np.asarray(e["points"], float)
             if len(p) > 1 and np.allclose(p[0], p[-1]):

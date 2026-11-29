@@ -533,6 +533,15 @@ class ImageColorer(MaskTools, QtCore.QObject):
 
     def trigger_canvas_event(self, event):
         # Handle canvas viewport events (mouse clicks/drag)
+        if self.mask_drawing_on and self.mask_shape_mode == "polygon":  # as the hatch masks (Clustering)
+            Type, Button = QtCore.QEvent.Type, QtCore.Qt.MouseButton
+            if event.type() == Type.MouseMove and event.buttons() == Button.NoButton:
+                self.polygon_mouse_moved(event)
+                return None
+            if (event.type() == Type.MouseButtonPress and event.button() == Button.RightButton) or \
+                    (event.type() == Type.MouseButtonDblClick and event.button() == Button.LeftButton):
+                self.close_polygon()
+                return True
         if event.type() == QtCore.QEvent.Type.MouseButtonPress and event.button() == QtCore.Qt.MouseButton.LeftButton:
             self.on_canvas_left_click(event)
         elif event.type() == QtCore.QEvent.Type.MouseMove and event.buttons() == QtCore.Qt.MouseButton.LeftButton:
@@ -593,13 +602,9 @@ class ImageColorer(MaskTools, QtCore.QObject):
             return
         elif event.key() == QtCore.Qt.Key.Key_Return:
             if self.mask_drawing_on and self.mask_shape_mode == "polygon":
-                self.finish_polygon_mask()
-        elif event.key() == QtCore.Qt.Key.Key_Escape:
-            if self.mask_drawing_on:
-                self.cancel_mask_drawing()
-        elif event.key() == QtCore.Qt.Key.Key_Backspace:
-            if self.mask_drawing_on and self.mask_shape_mode == "polygon":
-                self.remove_last_polygon_point()
+                self.close_polygon()
+        # Esc (end the active tool): Tools.SingleActiveTool.escape
+        # Backspace (last polygon corner back): Tools.PolygonBackspace
     
     def on_mouse_left_click_drag(self, event):
         # Check if we're dragging an edit handle
