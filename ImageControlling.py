@@ -140,6 +140,9 @@ class BaseFunctions:
         self.cut_to_mask_button = gui.cut_to_mask_button
         self.cut_to_mask_button.clicked.connect(self.cut_to_mask)
 
+        # Expand the image space: a transparent margin all around
+        gui.expand_image_button.clicked.connect(self.ask_expand_image)
+
         # Crop background button
         self.crop_background_button = gui.crop_background_button
         self.crop_background_button.clicked.connect(self.crop_background)
@@ -427,6 +430,25 @@ class BaseFunctions:
                                                          mirror)
             self.active_image_item.setData(QtCore.Qt.ItemDataRole.UserRole, img_obj)
             self.set_handler_data(new_image = True)
+
+    def ask_expand_image(self):
+        """The dialog for the margin (pixels or mm), then the image is expanded."""
+        if self.active_image_item is None:
+            return
+        dialog = ExpandImageDialog(self.gui, self.get_active_image_matrix().shape[:2], self.get_active_pixel_per_mm())
+        if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
+            self.expand_image(dialog.pixels())
+
+    def expand_image(self, pixels):
+        """The image grows by `pixels` (whole pixels) on every side, transparent; the content, its hatch centre and
+        the hatch masks stay where they are on the image."""
+        pixels = int(pixels)
+        if pixels <= 0 or self.active_image_item is None:
+            return
+        self._transform_image(f"Expand Image ({pixels} px)",
+                              lambda m: np.pad(m, ((pixels, pixels), (pixels, pixels), (0, 0)), constant_values=0),
+                              lambda x, y, w, h: (x + pixels, y + pixels))
+        self.update_dimension_fields()
 
     def rot_image_180(self):
         self._transform_image("Rotate 180°", lambda m: np.flipud(np.fliplr(m)),
@@ -1222,6 +1244,84 @@ class ImageMover(QtCore.QObject):
             
         except Exception as e:
             log.exception("Error drawing center cross")
+class ExpandImageDialog(QtWidgets.QDialog):
+    """Expand the image space: the margin all around in whole pixels or in mm (each field updates the other; mm are
+    rounded to whole pixels)."""
+    MAX_PIXELS = 20000
+
+    def __init__(self, parent, shape, pixel_per_mm):
+        super().__init__(parent)
+        self.setWindowTitle("Expand Image Space")
+        self.shape = shape  # (h, w)
+        self.pixel_per_mm = float(pixel_per_mm)
+        self._updating = False
+
+        self.pixel_spinbox = QtWidgets.QSpinBox(objectName="expand_pixel_spinbox")
+        self.pixel_spinbox.setRange(1, self.MAX_PIXELS)
+        self.pixel_spinbox.setSuffix(" px")
+        self.mm_spinbox = QtWidgets.QDoubleSpinBox(objectName="expand_mm_spinbox")
+        self.mm_spinbox.setDecimals(3)
+        self.mm_spinbox.setRange(0.0, self.MAX_PIXELS / self.pixel_per_mm)
+        self.mm_spinbox.setSuffix(" mm")
+        self.mm_spinbox.setKeyboardTracking(False)  # rounded to whole pixels once the value is typed in
+        self.size_label = QtWidgets.QLabel(objectName="expand_size_label")
+
+        form = QtWidgets.QFormLayout()
+        form.addRow("Margin (pixels):", self.pixel_spinbox)
+        form.addRow("Margin (mm):", self.mm_spinbox)
+        form.addRow("New size:", self.size_label)
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
+                                             | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText("Expand")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.addWidget(QtWidgets.QLabel("The image is expanded by this margin on every side (transparent)."))
+        layout.addLayout(form)
+        layout.addWidget(buttons)
+
+        self.pixel_spinbox.valueChanged.connect(self._pixels_changed)
+        self.mm_spinbox.valueChanged.connect(self._mm_changed)
+        self.pixel_spinbox.setValue(10)
+        self._pixels_changed(self.pixel_spinbox.value())
+        self.pixel_spinbox.selectAll()
+
+    def pixels(self):
+        return self.pixel_spinbox.value()
+
+    def _pixels_changed(self, pixels):
+        if self._updating:
+            return
+        self._updating = True
+        try:
+            self.mm_spinbox.setValue(pixels / self.pixel_per_mm)
+        finally:
+            self._updating = False
+        self._show_size()
+
+    def _mm_changed(self, mm):
+        if self._updating:
+            return
+        self._updating = True
+        try:
+            pixels = max(1, min(self.MAX_PIXELS, int(round(mm * self.pixel_per_mm))))
+            self.pixel_spinbox.setValue(pixels)
+            self.mm_spinbox.setValue(pixels / self.pixel_per_mm)  # the mm of whole pixels
+        finally:
+            self._updating = False
+        self._show_size()
+
+    def _show_size(self):
+        h, w = self.shape
+        p = self.pixels()
+        w, h = w + 2 * p, h + 2 * p
+        self.size_label.setText(f"{w} × {h} px  ({w / self.pixel_per_mm:.1f} × {h / self.pixel_per_mm:.1f} mm)")
+
+    def accept(self):
+        self.mm_spinbox.interpretText()  # a typed, not yet confirmed mm value counts
+        super().accept()
+
+
 class NewBlankDialog(QtWidgets.QDialog):
     """Dialog for creating a new blank image with user-defined dimensions."""
     

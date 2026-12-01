@@ -1246,6 +1246,46 @@ QPushButton[styleClass="SectionTab"]:checked {
                         </property>
                        </widget>
                       </item>
+                      <item row="2" column="5">
+                       <widget class="QPushButton" name="expand_image_button">
+                        <property name="enabled">
+                         <bool>true</bool>
+                        </property>
+                        <property name="icon">
+                         <iconset>
+                          <normaloff>icons/image-expand.svg</normaloff>
+                          <normalon>icons/image-expand.svg</normalon>
+                         </iconset>
+                        </property>
+                        <property name="iconSize">
+                         <size>
+                          <width>20</width>
+                          <height>20</height>
+                         </size>
+                        </property>
+                        <property name="toolTip">
+                         <string>Expand the image space: a transparent margin all around</string>
+                        </property>
+                        <property name="text">
+                         <string/>
+                        </property>
+                        <property name="minimumSize">
+                         <size>
+                          <width>34</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                        <property name="maximumSize">
+                         <size>
+                          <width>34</width>
+                          <height>30</height>
+                         </size>
+                        </property>
+                        <property name="styleClass" stdset="0">
+                         <string>IconButton</string>
+                        </property>
+                       </widget>
+                      </item>
                       <item row="3" column="0">
                        <widget class="QPushButton" name="upscale_button">
                         <property name="icon">

@@ -908,6 +908,7 @@ ICONS = {
     "crop": lambda: svg(line([(6.5, 2), (6.5, 17.5), (22, 17.5)], BLACK, 2.6),
                         line([(2, 6.5), (17.5, 6.5), (17.5, 22)], BLACK, 2.6)),
     "cut-mask": lambda: svg(dashed_rect(2.5, 5, 13.5, 14), scissors((18.6, 12), 180, 1.0)),
+    "image-expand": lambda: svg(rect(2, 2, 20, 20, "none", BLACK, 1.5, 1.2, DASH), picture(6.5, 6.5, 11, 11)),
     "upscale-ai": lambda: upscale_icon(ai=True),
     "upscale": lambda: upscale_icon(),
     "bright-transparent": bright_transparent,
