@@ -116,3 +116,20 @@ def test_undo_after_carrying_a_mask_into_another_image(canvas):
 def _mask_box_of(c):
     ys, xs = np.nonzero(c.data_handler.masks_list[0] == 1)
     return xs.min(), ys.min(), xs.max(), ys.max()
+
+
+def test_masks_fit_an_image_loaded_after_all_images_were_removed(app_components):
+    """Masks are global: with no image left they keep their size, the next image of another size fits them
+    (flood fill / replace read the background mask of the masks)."""
+    c = app_components
+    load_image(c, np.full((80, 120, 3), 100, np.uint8))
+    dh = c.data_handler
+    mask = np.zeros((80, 120), np.uint8)
+    mask[10:20, 10:20] = 1
+    dh.masks_list.append(mask)
+    dh.mask_info.append({'type': 'rectangle', 'coords': (10, 10, 19, 19)})
+    c.gui.images_ListWidget.selectAll()
+    c.image_controller.remove_image()
+    load_image(c, np.full((50, 200, 3), 100, np.uint8), name="other.png")
+    assert all(m.shape == (50, 200) for m in dh.masks_list)
+    c.image_colorer.flood_fill_at(5, 5)  # no IndexError

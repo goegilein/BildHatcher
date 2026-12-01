@@ -47,7 +47,7 @@ class DataHandler:
         self.active_document = document
         if document is None:
             self.gui.image_item.setPixmap(QPixmap())
-            self._displayed_shape = None
+            # _displayed_shape stays: the masks keep that size, so the next image (of another size) must fit them
             self.update_scene_rect()
         else:
             self.switching_document = switching  # shape changes come from another image, not from an edit
