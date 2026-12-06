@@ -19,6 +19,8 @@ Fields:
   acceleration              mm/s^2, sets the lead-in/lead-out length of the drive post-processing
   over_drive_fit            [a, b, c, n] of the over-drive length a + (b - a) / (1 + (speed / c)^n) in mm
   cylinder_laser_distance   mm the workpiece surface may move away from the focus when wrapping around a cylinder
+  kerf_width                mm cut width of the laser: default of the contour offset (contours move half of it
+                            away from the shapes); 0 = no offset
 """
 import json
 import logging
@@ -49,6 +51,7 @@ class MachineProfile:
     acceleration: float = 3000
     over_drive_fit: list = field(default_factory=lambda: [0.24484, 0.10634, 27.3937, 5.82549])
     cylinder_laser_distance: float = 17
+    kerf_width: float = 0.0
     path: Path = None
 
     @classmethod

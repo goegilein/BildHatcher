@@ -273,6 +273,9 @@ class Parser:
         if profile is None:
             return
         self.data_handler.machine_profile = profile
+        kerf = getattr(self.gui, "contour_kerf_spinbox", None)
+        if kerf is not None:  # the contour offset defaults to the kerf of the machine
+            kerf.setValue(profile.kerf_width)
         for combobox, options in ((self.laser_mode_combobox, profile.laser_modes),
                                   (self.power_mode_combobox, profile.power_modes),
                                   (self.air_assist_combobox, profile.air_assist)):

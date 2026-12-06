@@ -7,3 +7,4 @@ scikit-learn==1.9.0
 pyqtgraph==0.14.0
 PyOpenGL==3.1.10
 ezdxf==1.4.4
+pyclipper==1.4.0

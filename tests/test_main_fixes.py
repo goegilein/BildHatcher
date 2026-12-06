@@ -6,10 +6,10 @@ from core.postprocess import PostProcessor
 from ImageUpscaling import ImageUpscaler
 
 
-def test_constant_drive_length_has_a_100_percent_buffer_and_decelerates_from_rapid():
+def test_constant_drive_length_has_a_150_percent_buffer_and_decelerates_from_rapid():
     length = PostProcessor.const_drive_length
-    assert length(35, 0, 3000) == pytest.approx(2 * 35**2 / 6000)              # lead-out: stop from burn speed
-    assert length(100, 35, 3000) == pytest.approx(2 * (100**2 - 35**2) / 6000)  # lead-in: from rapid to burn speed
+    assert length(35, 0, 3000) == pytest.approx(2.5 * 35**2 / 6000)              # lead-out: stop from burn speed
+    assert length(100, 35, 3000) == pytest.approx(2.5 * (100**2 - 35**2) / 6000)  # lead-in: from rapid to burn speed
     assert length(10, 50, 3000) == 0.1                                            # never below 0.1 mm
 
 

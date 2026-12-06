@@ -40,5 +40,6 @@
         27.3937,
         5.82549
     ],
-    "cylinder_laser_distance": 17
+    "cylinder_laser_distance": 17,
+    "kerf_width": 0.0
 }

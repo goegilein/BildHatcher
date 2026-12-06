@@ -195,6 +195,22 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
         self.hatch_dist_mode_combobox.addItems(["ColorRanged", "Fixed"])
         self.hatch_mode_combobox.addItems(["Flat", "CylEquidistX", "CylEquidistRad"])
         self.contour_source_combobox.addItems(["Image", ".dxf File"])
+        # kerf of the laser: image contours are moved half of it away from the shapes (default: machine profile)
+        gui.contour_kerf_label = QtWidgets.QLabel("Kerf", objectName="contour_kerf_label")
+        self.contour_kerf_spinbox = QtWidgets.QDoubleSpinBox(objectName="contour_kerf_spinbox")
+        self.contour_kerf_spinbox.setRange(0.0, 10.0)
+        self.contour_kerf_spinbox.setDecimals(3)
+        self.contour_kerf_spinbox.setSingleStep(0.01)
+        self.contour_kerf_spinbox.setSuffix(" mm")
+        self.contour_kerf_spinbox.setValue(self.data_handler.machine_profile.kerf_width)
+        tip = ("Kerf (cut width) of the laser. Contours from the image are moved half of it away from the shapes "
+               "(outlines outwards, holes inwards), so the cut edge lies on the shape edge. 0: no offset. "
+               "Default from the machine profile.")
+        gui.contour_kerf_label.setToolTip(tip)
+        self.contour_kerf_spinbox.setToolTip(tip)
+        gui.contour_kerf_spinbox = self.contour_kerf_spinbox
+        gui.contour_create_grid.addWidget(gui.contour_kerf_label, 1, 0)
+        gui.contour_create_grid.addWidget(self.contour_kerf_spinbox, 1, 1)
 
         # Set default values for spinboxes
         self.hatch_angle_spinbox.setValue(45.0)
@@ -700,8 +716,8 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
         center = self.center_for_hatch
         polylines = []
         valid = [contour for contour in self.contours_list if type(contour[0]) != int]  # skip single points
-        for contour in valid:
-            pixels = np.asarray(contour + contour[:1], dtype=np.float64)  # always close contours
+        for pixels in self.kerf_offset(valid):
+            pixels = np.vstack([pixels, pixels[:1]])  # always close contours
             moves = np.full(len(pixels), MOVE_BURN)
             moves[0] = MOVE_TRAVEL
             polylines.append(np.column_stack([
@@ -712,10 +728,22 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
             ]))
         cluster = HatchCluster([Layer((0, 0, 0), polylines)], self.image_matrix, ref_position=[0,0,0,0], cluster_center_for_hatch=self.center_for_hatch, cylinder_radius=0)
         self.hatch_data = HatchData([cluster], "Contours")
+        self.hatch_data.settings = {"kerf (mm)": self.contour_kerf_spinbox.value()}
         self.set_handler_data()
         self.open_contours = contour_tools.find_open_contours(valid)
         if self.open_contours:
             self.warn_open_contours(len(valid), height, center)
+
+    def kerf_offset(self, contours):
+        """The contours (pixels) moved half the kerf away from the shapes. The contours run through the centres of
+        the edge pixels, half a pixel inside the shape edge: with a kerf that half pixel is added, so the cut runs
+        half the kerf outside the pixel edge. Kerf 0: the contours unchanged."""
+        kerf_mm = self.contour_kerf_spinbox.value()
+        if kerf_mm <= 0:
+            return [np.asarray(c, np.float64).reshape(-1, 2) for c in contours]
+        distance_px = kerf_mm / 2 * self.pixel_per_mm + 0.5
+        arc_tolerance_px = max(0.005 * self.pixel_per_mm, 0.01)  # rounded corners within 5 um
+        return contour_tools.offset_contours(contours, distance_px, arc_tolerance_px)
 
     def warn_open_contours(self, n_contours, height, center):
         """A contour that does not enclose an area is an open line traced twice: the cut would leave a gap."""

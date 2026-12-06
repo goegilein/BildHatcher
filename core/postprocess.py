@@ -35,7 +35,7 @@ def simplify_indices(points, tolerance):
     return np.flatnonzero(keep)
 
 
-CONST_DRIVE_BUFFER = 1.0  # +100 % on the computed acceleration / deceleration length (main 99054ce)
+CONST_DRIVE_BUFFER = 1.5  # +150 % on the computed acceleration / deceleration length (main 99054ce)
 
 class PostProcessor:
     def __init__(self):

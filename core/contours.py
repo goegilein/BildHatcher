@@ -7,9 +7,11 @@ contour runs along the line and back again. The toolpath then burns that line tw
 shape_mask/shape_contours  outline of the filled shapes themselves -> closed by construction (best for cutting).
 bridge_gaps                closes small gaps of a Canny edge image by joining nearby stroke ends.
 find_open_contours         flags contours that enclose (almost) no area of their own, with the points where they turn back.
+offset_contours            moves contours away from their shapes, e.g. by half the kerf of the laser (pyclipper).
 """
 import cv2
 import numpy as np
+import pyclipper
 
 MAX_GAP_PX = 4  # stroke ends closer than this are joined by bridge_gaps
 ALPHA_THRESHOLD = 128  # with a transparent background, pixels with at least this alpha belong to a shape
@@ -133,4 +135,39 @@ def find_open_contours(contours):
             continue
         if is_open(p):
             result.append((i, turn_back_points(p)))
+    return result
+
+
+OFFSET_SCALE = 1000  # pyclipper works on integers: 1/1000 px
+MIN_AREA_PX = 0.5  # a contour enclosing less is a traced line (an open contour), not an outline or a hole
+
+
+def offset_contours(contours, distance_px, arc_tolerance_px=0.05):
+    """Every contour moved `distance_px` away from its shape, as if the contour were drawn with a pen of twice that
+    width and the new edge were traced: outer outlines grow, holes shrink (OpenCV gives them the opposite
+    orientation), a traced line (no area) becomes the outline of a band around it. Corners are rounded (the pen is
+    round), with at most `arc_tolerance_px` deviation from the exact arc.
+
+    contours: point lists / arrays of (x, y) pixels (OpenCV contours, not repeated at the end).
+    Returns a list of (N, 2) float arrays (closed, not repeated at the end). A contour can become several (a hole
+    narrower than the pen splits) or vanish (a hole smaller than the pen)."""
+    if distance_px <= 0:
+        return [np.asarray(c, np.float64).reshape(-1, 2) for c in contours]
+    delta = distance_px * OFFSET_SCALE
+    result = []
+    for contour in contours:
+        points = np.asarray(contour, np.float64).reshape(-1, 2)
+        if len(points) == 0:
+            continue
+        path = np.round(points * OFFSET_SCALE).astype(np.int64).tolist()
+        area = cv2.contourArea(points.astype(np.float32).reshape(-1, 1, 2), oriented=True)
+        offset = pyclipper.PyclipperOffset(arc_tolerance=arc_tolerance_px * OFFSET_SCALE)
+        if abs(area) < MIN_AREA_PX:  # a line (or a point): the outline of a band around it
+            offset.AddPath(path, pyclipper.JT_ROUND, pyclipper.ET_OPENROUND)
+            out = offset.Execute(delta)
+        else:
+            # pyclipper treats a single closed path as an outline: grow it (outer) or shrink it (hole)
+            offset.AddPath(path, pyclipper.JT_ROUND, pyclipper.ET_CLOSEDPOLYGON)
+            out = offset.Execute(delta if area < 0 else -delta)  # OpenCV: outer outlines negative, holes positive
+        result.extend(np.asarray(p, np.float64) / OFFSET_SCALE for p in out if len(p) >= 3)
     return result
