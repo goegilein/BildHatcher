@@ -23,6 +23,7 @@ class Layer:
     polylines: list = field(default_factory=list)  # list of float ndarrays with shape (N, 4)
     speed: float = None     # mm/s, set by apply_speed_and_power
     power: float = None     # percent, set by apply_speed_and_power
+    hatch: dict = None      # how the colour was hatched: {"pattern", "angle", "distance_mm"} (for the job info)
 
     @property
     def point_count(self):

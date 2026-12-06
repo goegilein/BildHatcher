@@ -28,6 +28,8 @@ HATCHING_SETTINGS = {
     'hatch_dist_max': 'hatch_dist_max_spinbox',
     'hatch_mode': 'hatch_mode_combobox',
     'cyl_rad': 'cyl_rad_spinbox',
+    'cyl_cluster_width': 'cyl_cluster_width_spinbox',
+    'automatic_cyl_cluster_width': 'automatic_cyl_cluster_width_spinbox',
     'hatch_precision': 'hatch_precision_spinbox',
     'random_seed': 'random_seed_spinbox',
     'smart_hatching': 'smart_hatching_checkbox',

@@ -3,8 +3,9 @@ import CustomUiElements
 from PyQt6.QtWidgets import QFileDialog
 import numpy as np
 import datetime
+from pathlib import Path
 from HelperClasses import ProcessBlock, HatchData, HatchCluster
-from core import gcode, machine
+from core import gcode, machine, job_info
 from core.postprocess import PostProcessor, apply_speed_and_power
 import copy
 import logging
@@ -81,6 +82,35 @@ class Parser:
         full_gcode += footer
         return "\n".join(full_gcode)
 
+    def ask_export_path(self, caption, file_filter, extension):
+        """Ask for the file name as usual; the export goes into a new folder of that name (without the extension):
+        <chosen folder>/<name>/<name><extension>. All files of the export land there. Returns the full file path
+        without the extension (the base of all file names), or None if cancelled."""
+        savepath, _ = QFileDialog.getSaveFileName(
+            caption=caption, filter=file_filter, directory="",
+            options=QFileDialog.Option.DontConfirmOverwrite)  # the file is not written there: asked below
+        if not savepath:
+            return None
+        chosen = Path(savepath)
+        name = chosen.name[:-len(extension)] if chosen.name.lower().endswith(extension) else chosen.name
+        if not name.strip(". "):
+            QtWidgets.QMessageBox.critical(self.gui, "Error", "Please enter a file name.")
+            return None
+        folder = chosen.parent / name
+        if folder.is_dir() and any(folder.iterdir()):
+            answer = QtWidgets.QMessageBox.question(
+                self.gui, "Folder exists",
+                f"The folder\n{folder}\nalready exists and is not empty. Files with the same names are overwritten, "
+                "other files stay.\n\nExport into it anyway?")
+            if answer != QtWidgets.QMessageBox.StandardButton.Yes:
+                return None
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            QtWidgets.QMessageBox.critical(self.gui, "Error", f"Could not create the folder\n{folder}\n\n{e}")
+            return None
+        return str(folder / name)
+
     def export_gcode_for_jcode(self, path, process_block:ProcessBlock, cluster_index):
         # Open a save file dialog
         savepath = path
@@ -100,24 +130,20 @@ class Parser:
             QtWidgets.QMessageBox.critical(self.gui, "Error", "No Process Blocks available to save.")
             return
 
-        savepath, _ = QFileDialog.getSaveFileName(
-            caption="Save J-code File",
-            filter="J-code files (*.jcode);;All files (*.*)",
-            directory="",
-        )
-        if not savepath:
+        # always a folder of its own: the J-code and the G-code files of all clusters
+        base_path = self.ask_export_path("Save J-code File", "J-code files (*.jcode);;All files (*.*)", ".jcode")
+        if base_path is None:
             return
-        # B07: cluster files are derived from the base name; without the extension they would overwrite the main file
-        base_path = savepath[:-len('.jcode')] if savepath.lower().endswith('.jcode') else savepath
         savepath = base_path + '.jcode'
         with open(savepath, 'w') as file:
             file.write('; This file was created by BildHatcher\n')
             current_datetime = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             file.write(f'; Created: {current_datetime}\n')
 
+        files = [savepath]
         #first loop over all process blocks
         for block_idx, process_block in enumerate(block_list):
-        
+
             #loop over all iterations
             for block_iter in range(process_block.iterations):
                 #loop over all hatch clusters. write to jcode and create separate gcode files for every cluster
@@ -127,7 +153,8 @@ class Parser:
                     cluster_filename = f'{base_path}_block-{block_idx+1}_cluster-{cluster_index+1}.nc'
                     with open(savepath, 'a') as file:
                         file.write(f"\nJ0 X{cluster_pos[0]} Y{cluster_pos[1]} Z{cluster_pos[2]} R{cluster_pos[3]}")
-                        file.write(f"\nJ1 {cluster_filename}")
+                        # relative to the .jcode: all files of the export are in one folder, it can be moved as a whole
+                        file.write(f"\nJ1 {Path(cluster_filename).name}")
                     
                     if block_iter > 0:
                         #in this case the gcode for this cluster was already created.
@@ -135,7 +162,16 @@ class Parser:
 
                     #create gcode for every cluster here
                     self.export_gcode_for_jcode(cluster_filename, process_block, cluster_index)
-    
+                    files.append(cluster_filename)
+        self.write_job_info(base_path + "_info.txt", block_list, ".jcode", files)
+
+    def write_job_info(self, path, block_list, export_format, files):
+        """The info file next to every export: settings of all colours, clusters, scan area, estimated time."""
+        try:
+            job_info.write_job_info(path, block_list, export_format, [Path(f).name for f in files])
+        except Exception:
+            log.exception("Could not write the job info %s", path)
+
     def save_gcode(self, block_list = None):
 
         #frist get all blocks so we can make a sanity check
@@ -159,16 +195,11 @@ class Parser:
                     QtWidgets.QMessageBox.critical(self.gui, "Error", f"Cluster {cluster_index+1} of Process Block {block_idx+1} has a non-zero reference position. \nCannot save as single G-code file. Use .jcode instead.")
                     return
 
-        # Open a save file dialog
-        savepath, _ = QFileDialog.getSaveFileName(
-            #parent=self.gui,
-            caption="Save G-code File",
-            filter="G-code files (*.gcode);;All files (*.*)",
-            directory="",
-            #selectedFilter="*.gcode"
-        )
-        if not savepath:
+        # always a folder of its own (as the J-code export)
+        base_path = self.ask_export_path("Save G-code File", "G-code files (*.gcode);;All files (*.*)", ".gcode")
+        if base_path is None:
             return
+        savepath = base_path + ".gcode"
 
         #setup gcode
         header = gcode.generate_gcode_header(block_list[0].machine)
@@ -191,6 +222,7 @@ class Parser:
 
         with open(savepath, 'w') as file:
             file.write(formated_gcode)
+        self.write_job_info(base_path + "_info.txt", block_list, ".gcode", [savepath])
 
     
     def automatic_jcode(self, db_color_palette, offset = [0,0,0]):
@@ -231,6 +263,8 @@ class Parser:
         self.machine_profile_combobox.addItems(list(self.profiles))
         self.machine_profile_combobox.blockSignals(False)
         index = self.machine_profile_combobox.findText(current)
+        if index < 0:  # the chosen profile is gone: the default machine, not just the first name
+            index = self.machine_profile_combobox.findText(machine.default_profile().name)
         self.machine_profile_combobox.setCurrentIndex(max(index, 0))
         self.set_machine_profile(self.machine_profile_combobox.currentText())
 
@@ -245,6 +279,7 @@ class Parser:
             current = combobox.currentText()
             combobox.clear()
             combobox.addItems(list(options))
+            combobox.setEnabled(bool(options))  # e.g. a laser without power modes
             if combobox.findText(current) >= 0:
                 combobox.setCurrentText(current)
 
@@ -264,7 +299,7 @@ class Parser:
                                 (self.power_mode_combobox, palette.power_mode)):
             if combobox.findText(str(value)) >= 0:
                 combobox.setCurrentText(str(value))
-            else:
+            elif combobox.count():  # (no options at all: the machine has no such setting)
                 log.warning("%s '%s' of the colour profile is not available here", combobox.objectName(), value)
 
     def add_process_block(self,iterations=1):
@@ -327,6 +362,11 @@ class Parser:
         idx_code="\n".join(idx_code)
         with open(idx_path, 'w') as file:
                 file.write(idx_code)
+        blocks = [self.process_listWidget.item(i).data(QtCore.Qt.ItemDataRole.UserRole)
+                  for i in range(self.process_listWidget.count())]
+        files = [f"temp_block-{i + 1}.txt" for i in range(len(blocks))] + ["temp_INDEX.txt"]
+        if blocks:
+            self.write_job_info(folder + "/temp_info.txt", blocks, ".txt", files)
     
     def export_data(self):
         format = self.export_format_combobox.currentText()

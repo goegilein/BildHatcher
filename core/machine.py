@@ -1,13 +1,17 @@
 """Machine profiles: everything that is specific to a laser machine (REVISION_PLAN.md P5.1).
 
-A profile is a JSON file (see machine_profiles/snapmaker_artisan_40w.json). The bundled profiles are copied to
+A profile is a JSON file (see machine_profiles/snapmaker_artisan_455nm_40w.json). The bundled profiles are copied to
 the user folder ~/Documents/BildHatcher/machine_profiles on first use; users add or edit profiles there.
 
 Fields:
   name                      shown in the UI
-  header, footer            G-code lines at the start/end of a file; "{feedrate}" is replaced
+  header, footer            G-code lines at the start/end of a file; "{feedrate}" is replaced. The footer only stops
+                            the laser: every process block (and every cluster file) sets laser mode, power mode,
+                            enclosure fan and air assist itself, so nothing is switched off and on again between
+                            clusters; the machine does the final clean-up itself
   laser_modes, power_modes, air_assist
-                            option name -> G-code lines (the option names fill the UI drop-downs)
+                            option name -> G-code lines (the option names fill the UI drop-downs); power_modes may
+                            be left out (or {}) if the laser has none: no G-code, the drop-down is disabled
   enclosure_fan             lines with "{fan}" (percent); [] if the machine has none
   burn_power                appended to a G1 move when the power changes; "{power}" = percent, "{s}" = 0-255
   feedrate                  default feed in mm/min for the header
@@ -58,6 +62,8 @@ class MachineProfile:
     def option_lines(self, kind, option):
         """G-code lines of option `option` for kind 'laser_modes' / 'power_modes' / 'air_assist'."""
         options = getattr(self, kind)
+        if not options:  # the machine has no such setting (e.g. no power modes)
+            return []
         if option not in options:
             log.error("Machine %r has no %s option %r", self.name, kind, option)
             return []
@@ -85,5 +91,5 @@ def load_profiles(user_dir=USER_DIR, bundled_dir=BUNDLED_DIR):
 
 
 def default_profile():
-    """The bundled default profile (used where no profile was chosen, e.g. in tests)."""
-    return MachineProfile.load(BUNDLED_DIR / "snapmaker_artisan_40w.json")
+    """The bundled default profile (used where no profile was chosen or the chosen one is gone)."""
+    return MachineProfile.load(BUNDLED_DIR / "snapmaker_artisan_455nm_40w.json")

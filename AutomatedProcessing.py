@@ -23,6 +23,20 @@ class AutomatedProcessor:
         self.automatic_hatch_mode_comboBox = gui.automatic_hatch_mode_comboBox
         self.automatic_hatch_mode_comboBox.addItems(["Flat", "CylEquidistX", "CylEquidistRad"])
         self.automatic_cyl_rad_spinBox = gui.automatic_cyl_rad_spinBox
+        # cylinder hatching: cluster width, a row below the cylinder radius (the buttons move one row down)
+        from NCDataGeneration import make_cluster_width_spinbox, _move
+        grid = gui.jcode_grid
+        _move(grid, gui.load_material_profile_button, 4, 0)
+        _move(grid, gui.automatic_gcode_file_button, 4, 1)
+        label = QtWidgets.QLabel("Cl. width", objectName="automatic_cyl_cluster_width_label")
+        label.setToolTip("Cylinder hatching: cluster width (mm)")
+        self.automatic_cyl_cluster_width_spinbox = make_cluster_width_spinbox(
+            gui, self.automatic_cyl_rad_spinBox, "automatic_cyl_cluster_width_spinbox")
+        grid.addWidget(label, 3, 0)
+        grid.addWidget(self.automatic_cyl_cluster_width_spinbox, 3, 1)
+        self.automatic_hatch_mode_comboBox.currentTextChanged.connect(
+            lambda text: self.automatic_cyl_cluster_width_spinbox.setEnabled(text != "Flat"))
+        self.automatic_cyl_cluster_width_spinbox.setEnabled(self.automatic_hatch_mode_comboBox.currentText() != "Flat")
         # Smart Hatching of the automatic mode: independent of the tick box in the Hatch section
         from NCDataGeneration import add_smart_hatching_checkbox
         self.smart_hatching_checkbox = add_smart_hatching_checkbox(
@@ -53,6 +67,7 @@ class AutomatedProcessor:
             db_color_palette = palette,
             hatch_pattern = None,
             cyl_rad_mm = self.automatic_cyl_rad_spinBox.value(),
+            cyl_cluster_width_mm = self.automatic_cyl_cluster_width_spinbox.value(),
             hatch_mode = self.automatic_hatch_mode_comboBox.currentText(),
             stepsize_mm=  0.1)
         if not hatched:  # failed or cancelled: do not export stale hatch data

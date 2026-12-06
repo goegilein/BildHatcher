@@ -7,6 +7,7 @@ so ports and refactors can be checked for unintended behaviour changes.
 Regenerate golden files (only when an output change is intended and documented in the plan):
     UPDATE_GOLDEN=1 python -m pytest tests/test_characterization.py
 """
+import dataclasses
 import difflib
 import os
 import random
@@ -167,6 +168,9 @@ CYLINDRICAL = [
 
 @pytest.mark.parametrize("name,hatch_kwargs", CYLINDRICAL, ids=[n for n, _ in CYLINDRICAL])
 def test_cylindrical(app_components, name, hatch_kwargs):
+    # the golden files were made with 17 mm laser distance: independent of the bundled profile's value
+    dh = app_components.data_handler
+    dh.machine_profile = dataclasses.replace(dh.machine_profile, cylinder_laser_distance=17)
     load_image(app_components, make_test_image(width_px=600, height_px=80))
     result = run_hatching(app_components, **hatch_kwargs)
     assert len(result.hatch_clusters) == 2

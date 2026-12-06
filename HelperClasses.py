@@ -22,9 +22,10 @@ class HatchCluster:
 #         self.hatch_cylinder_radius = hatch_cylinder_radius
 
 class HatchData:
-    def __init__(self, hatch_clusters: List[HatchCluster], type: str):
+    def __init__(self, hatch_clusters: List[HatchCluster], type: str, settings: dict = None):
         self.hatch_clusters = hatch_clusters
         self.type = type
+        self.settings = settings or {}  # the hatch settings (image hatching), written to the job info
 
             
 class ProcessBlock:
