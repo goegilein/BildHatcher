@@ -62,7 +62,7 @@ def build_section(gui):
     grid.setColumnStretch(1, 1)
 
     buttons = QtWidgets.QHBoxLayout()
-    buttons.setSpacing(4)
+    buttons.setSpacing(2)  # three pictograms + "Use as Hatch" fit the panel width
     gui.puzzle_new_button = _icon_button("puzzle_new_button", "New puzzle over the whole image (new at random)")
     gui.puzzle_delete_button = _icon_button("puzzle_delete_button", "Delete the puzzle of this image")
     gui.puzzle_export_button = _icon_button("puzzle_export_button", "Export the puzzle as .dxf")

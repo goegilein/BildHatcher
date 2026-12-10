@@ -281,7 +281,7 @@ def build_section(gui):
     grid.setColumnStretch(3, 1)
 
     buttons = QtWidgets.QHBoxLayout()
-    buttons.setSpacing(4)
+    buttons.setSpacing(2)  # three pictograms + "Use as Hatch" fit the panel width
     gui.cut_delete_button = _icon_button("cut_delete_button", "Delete the selected overlays")
     gui.cut_delete_all_button = _icon_button("cut_delete_all_button", "Delete all cut overlays")
     gui.cut_export_button = _icon_button("cut_export_button", "Export the selected overlays as .dxf")
