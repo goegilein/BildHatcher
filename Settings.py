@@ -34,6 +34,8 @@ HATCHING_SETTINGS = {
     'random_seed': 'random_seed_spinbox',
     'smart_hatching': 'smart_hatching_checkbox',
     'automatic_smart_hatching': 'automatic_smart_hatching_checkbox',
+    'repeat_cluster_line': 'repeat_cluster_line_checkbox',
+    'automatic_repeat_cluster_line': 'automatic_repeat_cluster_line_checkbox',
     'contour_source': 'contour_source_combobox',
     'contour_kerf': 'contour_kerf_spinbox',  # after machine_profile: a saved value wins over the profile default
     'laser_mode': 'laser_mode_combobox',
