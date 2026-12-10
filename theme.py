@@ -152,22 +152,44 @@ def fit_dropdown_popups(root):
         if combo.property("popupFitted"):
             continue
         combo.setProperty("popupFitted", True)
+        _fit_dropdown_popup(combo)
 
-        def fit(*_, combo=combo):
-            view = combo.view()
-            metrics = view.fontMetrics()
-            widest = 0
-            for row in range(combo.count()):  # measured directly: new rows are not laid out yet
-                width = metrics.horizontalAdvance(combo.itemText(row))
-                if not combo.itemIcon(row).isNull():
-                    width += combo.iconSize().width() + 6
-                widest = max(widest, width)
-            extra = 2 * view.frameWidth() + view.verticalScrollBar().sizeHint().width() + 24  # item padding, margins
-            view.setMinimumWidth(widest + extra)
-        model = combo.model()
-        for signal in (model.rowsInserted, model.rowsRemoved, model.modelReset, model.dataChanged):
-            signal.connect(fit)
-        fit()
+
+def _fit_dropdown_popup(combo):
+    """One combo box of fit_dropdown_popups (a function of its own: the closures belong to this combo box)."""
+    widest = [0]  # widest entry so far (px)
+
+    def measure(rows):
+        metrics = combo.view().fontMetrics()
+        width = 0
+        for row in rows:  # measured directly: new rows are not laid out yet
+            w = metrics.horizontalAdvance(combo.itemText(row))
+            if not combo.itemIcon(row).isNull():
+                w += combo.iconSize().width() + 6
+            width = max(width, w)
+        return width
+
+    def apply():
+        view = combo.view()
+        extra = 2 * view.frameWidth() + view.verticalScrollBar().sizeHint().width() + 24  # item padding, margins
+        view.setMinimumWidth(widest[0] + extra)
+
+    def fit(*_):  # entries removed or changed: measure all (the list may get narrower)
+        widest[0] = measure(range(combo.count()))
+        apply()
+
+    def inserted(parent, first, last):
+        # only the new rows: measuring all on every insert made filling a list quadratic (an image with
+        # thousands of colours took minutes to load because of the colour list in Clustering)
+        width = measure(range(first, last + 1))
+        if width > widest[0]:
+            widest[0] = width
+            apply()
+    model = combo.model()
+    model.rowsInserted.connect(inserted)
+    for signal in (model.rowsRemoved, model.modelReset, model.dataChanged):
+        signal.connect(fit)
+    fit()
 
 
 # --- applying ---

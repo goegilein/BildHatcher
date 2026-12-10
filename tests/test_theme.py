@@ -121,3 +121,26 @@ def test_dropdown_lists_are_as_wide_as_their_entries(app_components):
     combo.addItem("A very long entry added later that needs a wider list")
     assert combo.view().minimumWidth() >= combo.fontMetrics().horizontalAdvance(combo.itemText(combo.count() - 1))
     gui.hide()
+
+
+def test_filling_a_long_drop_down_list_stays_fast(qapp):
+    """Only the new rows are measured on insert: an image with thousands of colours filled the colour list of
+    Clustering in minutes (every insert measured all rows: quadratic)."""
+    import time
+    from PyQt6 import QtWidgets
+    import theme
+    parent = QtWidgets.QWidget()
+    combos = [QtWidgets.QComboBox(parent) for _ in range(2)]
+    theme.fit_dropdown_popups(parent)
+    start = time.perf_counter()
+    combos[0].addItems([f"colour {i}" for i in range(5000)])
+    for i in range(5000):
+        combos[0].addItem(f"#{i:06X}")
+    assert time.perf_counter() - start < 3  # was minutes
+    combos[0].addItem("a much longer entry than every other one in the list")
+    combos[1].addItem("x")  # every combo box has its own width (closures per combo box)
+    longest = combos[0].fontMetrics().horizontalAdvance(combos[0].itemText(combos[0].count() - 1))
+    assert combos[0].view().minimumWidth() >= longest
+    assert combos[1].view().minimumWidth() < longest
+    combos[0].removeItem(combos[0].count() - 1)  # removed: the list gets narrower again
+    assert combos[0].view().minimumWidth() < longest
