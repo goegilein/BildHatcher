@@ -42,6 +42,14 @@ class AutomatedProcessor:
         self.smart_hatching_checkbox = add_smart_hatching_checkbox(
             gui, gui.jcode_grid, (gui.load_material_profile_button, gui.automatic_gcode_file_button),
             "automatic_smart_hatching_checkbox")
+        # cylinder hatching: repeat the seam line of the cluster before (independent of the Hatch section)
+        from NCDataGeneration import add_repeat_cluster_line_checkbox
+        self.repeat_cluster_line_checkbox = add_repeat_cluster_line_checkbox(
+            gui, gui.jcode_grid, (gui.load_material_profile_button, gui.automatic_gcode_file_button),
+            "automatic_repeat_cluster_line_checkbox")
+        self.automatic_hatch_mode_comboBox.currentTextChanged.connect(
+            lambda text: self.repeat_cluster_line_checkbox.setEnabled(text != "Flat"))
+        self.repeat_cluster_line_checkbox.setEnabled(self.automatic_hatch_mode_comboBox.currentText() != "Flat")
 
 
     def load_material_profile(self):
@@ -68,6 +76,7 @@ class AutomatedProcessor:
             hatch_pattern = None,
             cyl_rad_mm = self.automatic_cyl_rad_spinBox.value(),
             cyl_cluster_width_mm = self.automatic_cyl_cluster_width_spinbox.value(),
+            repeat_cluster_line = self.repeat_cluster_line_checkbox.isChecked(),
             hatch_mode = self.automatic_hatch_mode_comboBox.currentText(),
             stepsize_mm=  0.1)
         if not hatched:  # failed or cancelled: do not export stale hatch data

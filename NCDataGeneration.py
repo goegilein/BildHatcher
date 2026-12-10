@@ -86,10 +86,24 @@ def _make_pattern(hatch_pattern, hatch_angle, hatch_distance, step_size, center,
 
 def add_smart_hatching_checkbox(gui, grid, buttons, name):
     """The Smart Hatching tick box above the action buttons of a section grid (the buttons move one row down)."""
-    checkbox = QtWidgets.QCheckBox("Smart Hatching", objectName=name)
-    checkbox.setToolTip("Smart Hatching: hatch the separate areas (clusters) of a colour one after the other "
-                        "instead of running every line over the whole image - much shorter travel moves. "
-                        "Hatch masks (Clustering) divide colours into further clusters.")
+    return add_checkbox_row(gui, grid, buttons, name, "Smart Hatching",
+                            "Smart Hatching: hatch the separate areas (clusters) of a colour one after the other "
+                            "instead of running every line over the whole image - much shorter travel moves. "
+                            "Hatch masks (Clustering) divide colours into further clusters.")
+
+
+def add_repeat_cluster_line_checkbox(gui, grid, buttons, name):
+    """Cylinder hatching: the "repeat last cluster line" tick box above the action buttons of a section grid."""
+    return add_checkbox_row(gui, grid, buttons, name, "Repeat last cluster line",
+                            "Cylinder hatching: every cluster first repeats - per colour - the line of the cluster "
+                            "before that reaches furthest towards it, moved into its own position (rotation), "
+                            "then hatches as usual. Closes gaps at the seams between clusters.")
+
+
+def add_checkbox_row(gui, grid, buttons, name, text, tooltip):
+    """A tick box in its own row above the action buttons of a section grid (the buttons move one row down)."""
+    checkbox = QtWidgets.QCheckBox(text, objectName=name)
+    checkbox.setToolTip(tooltip)
     rows = [grid.getItemPosition(grid.indexOf(b)) for b in buttons]
     row = min(r[0] for r in rows)
     for button, (r, c, rs, cs) in zip(buttons, rows):
@@ -140,6 +154,44 @@ def cluster_ranges(width_px, ppm, radius_mm, max_angle_deg, cluster_width_mm=0):
         else:
             ranges.append((start, end))
     return ranges
+
+
+def _reach(line):
+    """How far a flat polyline reaches in x (its burnt points), -inf if it burns nothing."""
+    burn = line[:, MOVE] == MOVE_BURN
+    return float(line[burn, X].max()) if burn.any() else -np.inf
+
+
+def repeat_last_cluster_lines(clusters, radius_mm):
+    """Cylinder hatching (flat layers: x = arc length in mm around the cluster middle, before wrapping): every
+    cluster starts by repeating, for each colour layer of the cluster before it, that layer's line reaching furthest
+    towards it, moved into its own coordinates (the cluster rotation differs by ref_position[3]). The repeated line
+    burns the same place on the workpiece again from the next cluster's position and closes gaps at the seam.
+    Layers are matched by colour and order (CrossedMeander has two layers per colour); a colour the next cluster
+    does not have gets a layer of its own at the start of the cluster."""
+    originals = [[list(layer.polylines) for layer in cluster.data] for cluster in clusters]
+    for c in range(1, len(clusters)):
+        previous, current = clusters[c - 1], clusters[c]
+        shift = (current.ref_position[3] - previous.ref_position[3]) / 360.0 * 2 * np.pi * radius_mm
+        used = defaultdict(int)  # colour -> layers of that colour matched so far
+        inserted = 0
+        for layer, lines in zip(previous.data, originals[c - 1]):
+            candidates = [line for line in lines if np.isfinite(_reach(line))]
+            if not candidates:
+                continue
+            moved = max(candidates, key=_reach).copy()
+            moved[:, X] -= shift
+            k = used[layer.color]
+            used[layer.color] += 1
+            same = [i for i, other in enumerate(current.data) if other.color == layer.color]
+            if k < len(same):
+                index = same[k]
+                current.data[index] = dataclasses.replace(
+                    current.data[index], polylines=[moved] + list(current.data[index].polylines))
+            else:
+                current.data.insert(inserted, dataclasses.replace(layer, polylines=[moved]))
+                inserted += 1
+    return clusters
 
 
 def _to_layer(color, line_collection, hatch=None):
@@ -237,6 +289,10 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
         # Smart Hatching (one tick box here, an independent one in the Automation section)
         self.smart_hatching_checkbox = add_smart_hatching_checkbox(
             gui, gui.hatch_grid, (gui.hatch_image_button, gui.load_db_hatch_settings_button), "smart_hatching_checkbox")
+        # cylinder hatching: repeat the line at the seam of the cluster before (one tick box here, one in Automation)
+        self.repeat_cluster_line_checkbox = add_repeat_cluster_line_checkbox(
+            gui, gui.hatch_grid, (gui.hatch_image_button, gui.load_db_hatch_settings_button),
+            "repeat_cluster_line_checkbox")
         # Clustering section: () -> [(colour (r, g, b), bool mask (H, W) in image orientation)] of the active image
         self.hatch_masks_provider = None
 
@@ -273,6 +329,7 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
         text = self.hatch_mode_combobox.currentText()
         self.cyl_rad_spinbox.setEnabled(text != "Flat")
         self.cyl_cluster_width_spinbox.setEnabled(text != "Flat")
+        self.repeat_cluster_line_checkbox.setEnabled(text != "Flat")
 
     def calculate_clusters(self, hatch_mode, workpiece_radius, cluster_width_mm=0):
         hatch_data= HatchData([], "")
@@ -375,6 +432,7 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
             stepsize_mm=self.hatch_precision_spinbox.value(),
             random_seed=self.random_seed_spinbox.value(),
             smart_hatching=self.smart_hatching_checkbox.isChecked(),
+            repeat_cluster_line=self.repeat_cluster_line_checkbox.isChecked(),
         )
         settings.update(overrides)
         # hatch masks only cut colours into clusters with Smart Hatching (read here: GUI thread)
@@ -450,7 +508,7 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
     def create_hatching_worker(self, mode="manual", db_color_palette=None, hatch_pattern=None, hatch_angle=None,
                                hatch_dist_mode="Fixed", hatch_dist_min=None, hatch_dist_max=None, cyl_rad_mm=None,
                                cyl_cluster_width_mm=0, hatch_mode=None, stepsize_mm=None, random_seed=0, smart_hatching=False,
-                               hatch_masks=()):
+                               hatch_masks=(), repeat_cluster_line=False):
         """Runs in the worker thread: must not touch any widget."""
         try:
             self.get_handler_data()
@@ -509,6 +567,8 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
             if self.hatching_cancelled:
                 return None
             if hatch_mode in ["CylEquidistX", "CylEquidistRad"]:
+                if repeat_cluster_line and len(hatch_data.hatch_clusters) > 1:  # on the flat data, before wrapping
+                    repeat_last_cluster_lines(hatch_data.hatch_clusters, cyl_rad_mm)
                 for hatch_cluster in hatch_data.hatch_clusters:
                     hatch_cluster.data = self.make_hatch_cylindrical(hatch_cluster.data, cyl_rad_mm)
                 hatch_data.type += f" and {hatch_mode}"
@@ -522,6 +582,7 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
                 "line distance mode": None if mode == "automatic" else hatch_dist_mode,
                 "precision (mm)": stepsize_mm,
                 "smart hatching": "on" if smart_hatching else "off",
+                "repeat last cluster line": ("on" if repeat_cluster_line else "off") if cylinder else None,
                 "random seed": random_seed or "new every time",
                 "image": f"{width_px} x {height_px} px, {width_px / self.pixel_per_mm:.2f} x "
                          f"{height_px / self.pixel_per_mm:.2f} mm ({self.pixel_per_mm:.3f} px/mm)",
