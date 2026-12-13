@@ -1,4 +1,4 @@
-"""Phase 3: transparency is the background (REVISION_PLAN.md section 2)."""
+"""Phase 3: transparency is the background (docs/archive/REVISION_PLAN.md section 2)."""
 import numpy as np
 from PIL import Image
 
@@ -47,11 +47,11 @@ def test_opaque_white_is_hatched_transparent_is_not(app_components):
     c = app_components
     img = image_doc.from_rgb(make_test_image(), white_is_background=False)  # white is a real colour now
     load_image(c, img)
-    colors = [layer.color for layer in run_hatching(c, pattern="FixedMeander", angle=0.0).hatch_clusters[0].data]
+    colors = [layer.color for layer in run_hatching(c, pattern="FixedMeander", angle=0.0).blocks[0].data]
     assert (255, 255, 255) in colors
 
     load_image(c, image_doc.from_rgb(make_test_image()))
-    colors = [layer.color for layer in run_hatching(c, pattern="FixedMeander", angle=0.0).hatch_clusters[0].data]
+    colors = [layer.color for layer in run_hatching(c, pattern="FixedMeander", angle=0.0).blocks[0].data]
     assert (255, 255, 255) not in colors and len(colors) == 3
 
 
@@ -179,4 +179,4 @@ def test_p67_colour_region_contours(app_components):
     xs = [p[0] for contour in c.data_handler.contours_list for p in contour]
     assert min(xs) == 10  # left edge of the red rectangle, exactly on its pixels
     c.image_hatcher.contour_from_image()
-    assert c.data_handler.hatch_data.hatch_clusters[0].data[0].polylines
+    assert c.data_handler.hatch_data.blocks[0].data[0].polylines

@@ -1,6 +1,6 @@
 """Hatch pattern generation (vectorized). Pure numpy, no Qt.
 
-Coordinates: `labels` is the colour label image of a hatch cluster, flipped so that row 0 is the bottom row
+Coordinates: `labels` is the colour label image of a hatch block, flipped so that row 0 is the bottom row
 (machine y up). Hatch positions are in pixels; emitted polylines are in mm relative to `center`.
 Every function returns a list of polylines (float arrays (N, 4): x, y, z, move) for one colour label,
 or None if `progress` returned True (cancelled).
@@ -8,9 +8,9 @@ or None if `progress` returned True (cancelled).
 Straight lines (meander, radial) are cut exactly at the pixel edges (`_line_segments`); circles and spirals
 are sampled with the hatch precision as step (`_chains`).
 
-Cylinder hatching in several clusters: `origin` (a point in the cluster's line space, see `to_line_x`) anchors
-the pattern on one grid for all clusters - meander lines pass through it, circles / spirals / rays are centred on
-it - so the line distance is kept across the cluster borders. Without `origin` the pattern is laid out as before
+Cylinder hatching in several blocks: `origin` (a point in the block's line space, see `to_line_x`) anchors
+the pattern on one grid for all blocks - meander lines pass through it, circles / spirals / rays are centred on
+it - so the line distance is kept across the block borders. Without `origin` the pattern is laid out as before
 (flat hatching: unchanged). Meander lines with an origin are swept in +x direction (the direction of rotation).
 """
 import random
@@ -77,7 +77,7 @@ def to_line_x(x, center_x, cyl_rad, hatch_mode):
 
 
 def _line_space_box(shape, center, hatch_mode, cyl_rad):
-    """(x_lo, x_hi, y_lo, y_hi) of the cluster in line space (as `_line_segments` clips)."""
+    """(x_lo, x_hi, y_lo, y_hi) of the segment in line space (as `_line_segments` clips)."""
     h, w = shape
     x_lo, x_hi = -0.5, w - 0.5
     if hatch_mode == "CylEquidistX":
@@ -213,7 +213,7 @@ def _chains(lab, target, x, y, center, ppm):
 def meander(labels, target, center, ppm, theta, hatch_distance, step_size, hatch_mode="Flat", cyl_rad=None, progress=None,
             origin=None):
     """Parallel lines at angle theta (degrees), alternating direction. origin: the lines lie on the grid through
-    this line-space point and are swept in +x direction (cylinder clusters)."""
+    this line-space point and are swept in +x direction (cylinder blocks)."""
     if origin is not None:
         return _meander_on_grid(labels, target, center, ppm, theta, hatch_distance, step_size, hatch_mode, cyl_rad,
                                 progress, origin)
@@ -304,7 +304,7 @@ def _meander_on_grid(labels, target, center, ppm, theta, hatch_distance, step_si
 def circular(labels, target, center, ppm, hatch_distance, step_size, hatch_mode="Flat", cyl_rad=None, progress=None, rng=random,
              origin=None, ring_seed=None):
     """Concentric circles around center, each with a random start angle (0-19 degrees).
-    origin (line space) / ring_seed: the circles of all clusters around one point, ring k with the same start angle."""
+    origin (line space) / ring_seed: the circles of all blocks around one point, ring k with the same start angle."""
     if origin is not None:
         return _circular_on_grid(labels, target, center, ppm, hatch_distance, step_size, hatch_mode, cyl_rad, progress,
                                  origin, ring_seed)
@@ -332,7 +332,7 @@ def _circular_on_grid(labels, target, center, ppm, hatch_distance, step_size, ha
     polylines = []
     hatch_rad = hatch_distance / 10
     while hatch_rad <= r_max + hatch_distance:
-        start_angle = np.deg2rad(np.floor(ring_rng.uniform(0, 20)))  # drawn for every ring: the same in every cluster
+        start_angle = np.deg2rad(np.floor(ring_rng.uniform(0, 20)))  # drawn for every ring: the same in every block
         if hatch_rad >= r_min - hatch_distance:
             angle_res = min(step_size / hatch_rad, _TWO_PI_36)
             angles = np.linspace(start_angle, start_angle + 2 * np.pi, int(np.ceil(2 * np.pi / angle_res)))
@@ -386,7 +386,7 @@ def spiral(labels, target, center, ppm, hatch_distance, step_size, hatch_mode="F
 def radial(labels, target, center, ppm, hatch_distance, step_size, hatch_mode="Flat", cyl_rad=None, progress=None,
            origin=None, extent=None):
     """Rays from center outwards, alternating direction. origin (line space) / extent (largest radius of the whole
-    image): the same rays from one point in every cluster."""
+    image): the same rays from one point in every block."""
     height, width = labels.shape
     max_rad = np.ceil(np.sqrt((height / 2) ** 2 + (width / 2) ** 2)) + np.ceil(hatch_distance)
     cx, cy = center[0], center[1]

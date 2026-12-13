@@ -1,4 +1,4 @@
-"""ImageDocument and the RGBA image conventions (REVISION_PLAN.md section 2).
+"""ImageDocument and the RGBA image conventions (docs/archive/REVISION_PLAN.md section 2).
 
 Images are uint8 RGBA arrays (H, W, 4) with a binary alpha: 255 = opaque (hatched), 0 = transparent
 (background, never hatched). Transparent pixels are always stored as (0, 0, 0, 0), so a whole pixel can be

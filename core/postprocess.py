@@ -41,32 +41,24 @@ class PostProcessor:
     def __init__(self):
         pass
 
-    def process_block(self,process_block:ProcessBlock):
-        for hatch_cluster in process_block.hatch_data.hatch_clusters:
-            data = hatch_cluster.data
-            data_offset = self.offset_data(data, process_block.offset)
-
-            if process_block.post_processing == "None":
-                data_processed = data_offset
-            elif process_block.post_processing == "Maximize Lines":
-                data_processed = self.maximize_line_length(data_offset)
-            elif process_block.post_processing == "Constant Drive" or process_block.post_processing == "Over Drive":
-                machine = process_block.machine
-                data_processed = self.set_drive_mode(data_offset, process_block.post_processing,
-                                                     machine.acceleration, machine.over_drive_fit,
-                                                     machine.rapid_speed)
-            
-            hatch_cluster.data = data_processed
-
+    def process_block(self, process_block: ProcessBlock):
+        """Apply the post processing of the block to its toolpath (in place). The offset is not applied: it is the
+        J0 position of the block (ref_position)."""
+        data = process_block.data
+        mode = process_block.post_processing
+        if mode == "Maximize Lines":
+            data = self.maximize_line_length(data)
+        elif mode in ("Constant Drive", "Over Drive"):
+            machine = process_block.machine
+            data = self.set_drive_mode(data, mode, machine.acceleration, machine.over_drive_fit, machine.rapid_speed,
+                                       getattr(machine, "approach_overshoot", 0))
+        process_block.data = data
         return process_block
 
     def offset_data(self, data, offset):
-        '''Offset the data by the given offset in x, y, and z direction.'''
-        
-        #return data if no offset is given
-        if offset == [0, 0, 0]:
+        """The data moved by offset (x, y, z) - for exports without a J0 position (G-code, txt)."""
+        if not any(offset[:3]):
             return data
-        
         shift = np.array([offset[0], offset[1], offset[2], 0.0])
         return [dataclasses.replace(layer, polylines=[line + shift for line in layer.polylines]) for layer in data]
 
@@ -83,9 +75,11 @@ class PostProcessor:
         return np.maximum(0.1, distance * (1 + buffer))
 
     def set_drive_mode(self, data, mode, acceleration=3000, over_drive_fit=(0.24484, 0.10634, 27.3937, 5.82549),
-                       rapid_speed=100):
+                       rapid_speed=100, approach_overshoot=0.0):
         """Constant Drive: accelerate/decelerate outside the burn (lead-in/lead-out travel moves of const_drive_len).
-        Over Drive: additionally extend each burn by the measured over-drive length.
+        Over Drive: additionally extend each burn by the measured over-drive length, and approach the first line of
+        every meander sweep (Layer.approach) from `approach_overshoot` mm behind it against the sweep direction, so
+        every line is approached from the same side (backlash, core.approach).
         Corners sharper than 10 degrees get a lead-out/lead-in as well; exactly collinear points are dropped."""
         if mode not in ("Constant Drive", "Over Drive"):
             raise ValueError(f"Postprocessing mode {mode!r} not recognized")
@@ -104,7 +98,8 @@ class PostProcessor:
             a, b, c, n = over_drive_fit
             over_drive_len = a + (b - a) / (1 + (speed / c)**n) if over else 0
             hatch_lines_new = []
-            for line in layer.polylines:
+            approach = layer.approach if over and approach_overshoot > 0 and layer.approach else None
+            for index, line in enumerate(layer.polylines):
                 if len(line) < 2:  # B11: nothing to elongate
                     hatch_lines_new.append(line)
                     continue
@@ -112,6 +107,9 @@ class PostProcessor:
                 _, A_pre, _, _ = self.elongate_line(pos[0], pos[1], first_const_drive_len, over_drive_len)
                 # first command from the hatcher is ALWAYS a travel move: approach the lead-in point at rapid speed
                 parts = [polyline([(*A_pre, MOVE_RAPID)]), line[:1]]
+                normal = approach[index] if approach is not None and index < len(approach) else None
+                if normal is not None:  # first line of a sweep: come from behind it (backlash)
+                    parts.insert(0, polyline([(*(A_pre - approach_overshoot * np.asarray(normal)), MOVE_RAPID)]))
 
                 interior = np.arange(1, len(line) - 1)
                 cos_angle = self.vertex_cosines(pos)
@@ -243,8 +241,8 @@ def apply_speed_and_power(hatch_data_in: HatchData, power_mode, speed_mode,
     hatch_data = copy.deepcopy(hatch_data_in)
 
     #data = HatchData(hatch_data, hatch_data.type)
-    for hatch_cluster in hatch_data.hatch_clusters:
-        for counter, layer in enumerate(hatch_cluster.data):
+    for block in hatch_data.blocks:
+        for counter, layer in enumerate(block.data):
             if not layer.polylines:  # B09: colour without any hatch lines
                 continue
             color = list(layer.color)
@@ -284,3 +282,18 @@ def apply_speed_and_power(hatch_data_in: HatchData, power_mode, speed_mode,
             layer.power = pwr
 
     return hatch_data
+
+
+def make_process_blocks(hatch_data: HatchData, offset=(0, 0, 0), post_processor=None, **settings):
+    """The process blocks of a hatching: one per hatch block (one file each). hatch_data must already carry speed and
+    power (apply_speed_and_power). The J0 position of a process block is the hatch block's position plus `offset`; settings:
+    post_processing, laser_mode, air_assist, enclosure_fan, power_mode, machine (see ProcessBlock)."""
+    post_processor = post_processor or PostProcessor()
+    blocks = []
+    for block in hatch_data.blocks:
+        ref = list(block.ref_position or (0, 0, 0, 0))
+        position = [ref[0] + offset[0], ref[1] + offset[1], ref[2] + offset[2], ref[3]]
+        block = ProcessBlock(block.data, position, getattr(block, "cylinder_radius", 0) or 0,
+                             hatch_data.type, hatch_data.settings, **settings)
+        blocks.append(post_processor.process_block(block))
+    return blocks

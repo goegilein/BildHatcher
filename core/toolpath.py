@@ -1,6 +1,6 @@
 """Toolpath data model (replaces the per-point `Point` objects).
 
-HatchData -> HatchCluster.data: list[Layer] -> Layer.polylines: list[ndarray (N, 4)]
+HatchData -> HatchBlock.data: list[Layer] -> Layer.polylines: list[ndarray (N, 4)]
 
 Each polyline row is (x, y, z, move) in mm. `move` is one of the MOVE_* codes; the first row of a
 polyline is the travel move to its start. Colour, speed and power are the same for a whole layer
@@ -24,6 +24,8 @@ class Layer:
     speed: float = None     # mm/s, set by apply_speed_and_power
     power: float = None     # percent, set by apply_speed_and_power
     hatch: dict = None      # how the colour was hatched: {"pattern", "angle", "distance_mm"} (for the job info)
+    approach: list = None   # per polyline: the sweep normal (x, y, z) at the first line of a meander sweep, else
+                            # None (core.approach; used by Over Drive). None: no line is marked
 
     @property
     def point_count(self):

@@ -3,14 +3,14 @@ from PyQt6.QtWidgets import QFileDialog, QProgressDialog
 from PyQt6.QtCore import QObject, QThread, QEventLoop, pyqtSignal
 import logging
 import numpy as np
-from collections import defaultdict
 import random
 import dataclasses
-from HelperClasses import HatchData, HatchCluster
+from HelperClasses import HatchData, HatchBlock
 from core import hatching
 from core import smart_hatch
 from core import contours as contour_tools
 from core.toolpath import Layer, polyline, X, Y, MOVE, MOVE_TRAVEL, MOVE_BURN
+from core.approach import sweep_normals as approach_normals, wrap_normal
 import ezdxf
 from ezdxf import path as dxf_path
 
@@ -39,8 +39,8 @@ def _pattern(hatch_pattern, hatch_angle, hatch_distance, step_size, center, ppm,
              origin=None, extent=None, state=None, color=None):
     """(labels, target, progress) -> [line collection per pass] for one colour, None for an unknown pattern.
     RandomMeander draws its random angle here: once per colour, the same for every part of the colour.
-    Cylinder clusters: origin (line space) / extent anchor the pattern on one grid for all clusters; state (a dict
-    over all clusters) keeps the random values of a colour, so every cluster uses the same ones."""
+    Cylinder blocks: origin (line space) / extent anchor the pattern on one grid for all blocks; state (a dict
+    over all blocks) keeps the random values of a colour, so every block uses the same ones."""
     def kw(progress):
         return dict(hatch_mode=hatch_mode, cyl_rad=cyl_rad, progress=progress)
 
@@ -92,14 +92,6 @@ def add_smart_hatching_checkbox(gui, grid, buttons, name):
                             "Hatch masks (Clustering) divide colours into further clusters.")
 
 
-def add_repeat_cluster_line_checkbox(gui, grid, buttons, name):
-    """Cylinder hatching: the "repeat last cluster line" tick box above the action buttons of a section grid."""
-    return add_checkbox_row(gui, grid, buttons, name, "Repeat last cluster line",
-                            "Cylinder hatching: every cluster first repeats - per colour - the line of the cluster "
-                            "before that reaches furthest towards it, moved into its own position (rotation), "
-                            "then hatches as usual. Closes gaps at the seams between clusters.")
-
-
 def add_checkbox_row(gui, grid, buttons, name, text, tooltip):
     """A tick box in its own row above the action buttons of a section grid (the buttons move one row down)."""
     checkbox = QtWidgets.QCheckBox(text, objectName=name)
@@ -114,17 +106,18 @@ def add_checkbox_row(gui, grid, buttons, name, text, tooltip):
     return checkbox
 
 
-def make_cluster_width_spinbox(gui, like, name):
-    """Cylinder hatching: the width (mm along x) of the clusters the image is cut into; 0 = no limit (shown as ∞).
-    The laser distance of the machine always limits the clusters further."""
+def make_block_width_spinbox(gui, like, name):
+    """Cylinder hatching: the width (mm along x) of the blocks the image is cut into; 0 = no limit (shown as ∞).
+    The laser distance of the machine always limits the blocks further."""
     spinbox = QtWidgets.QDoubleSpinBox(objectName=name)
     spinbox.setRange(0.0, 100000.0)
     spinbox.setDecimals(1)
     spinbox.setSingleStep(10.0)
     spinbox.setSpecialValueText("∞")
     spinbox.setValue(0.0)
-    spinbox.setToolTip("Cylinder hatching: width of the clusters (mm along x) the image is cut into. "
-                       "∞: no limit. The laser distance of the machine always splits clusters further.")
+    spinbox.setToolTip("Cylinder hatching: width of the blocks (mm along x) the image is cut into: one process "
+                       "block each (one file, one turn of the rotary axis). "
+                       "∞: no limit. The laser distance of the machine always splits blocks further.")
     spinbox.setMinimumSize(like.minimumSize())
     spinbox.setMaximumSize(like.maximumSize())
     spinbox.setSizePolicy(like.sizePolicy())
@@ -138,11 +131,11 @@ def _move(grid, widget, row, column, row_span=1, column_span=1):
     grid.addWidget(widget, row, column, row_span, column_span)
 
 
-def cluster_ranges(width_px, ppm, radius_mm, max_angle_deg, cluster_width_mm=0):
-    """Cylinder hatching: the x ranges [(start, end)] (pixels) of the clusters. The image is cut into clusters of
-    cluster_width_mm (0: the whole image, the last one takes the rest); a cluster that covers more than max_angle_deg
+def block_ranges(width_px, ppm, radius_mm, max_angle_deg, block_width_mm=0):
+    """Cylinder hatching: the x ranges [(start, end)] (pixels) of the blocks. The image is cut into blocks of
+    block_width_mm (0: the whole image, the last one takes the rest); a block that covers more than max_angle_deg
     of the cylinder (laser distance) is split further into equal parts."""
-    step = width_px if not cluster_width_mm else max(1, int(round(cluster_width_mm * ppm)))
+    step = width_px if not block_width_mm else max(1, int(round(block_width_mm * ppm)))
     ranges = []
     for start in range(0, width_px, step):
         end = min(start + step, width_px)
@@ -156,57 +149,23 @@ def cluster_ranges(width_px, ppm, radius_mm, max_angle_deg, cluster_width_mm=0):
     return ranges
 
 
-def _reach(line):
-    """How far a flat polyline reaches in x (its burnt points), -inf if it burns nothing."""
-    burn = line[:, MOVE] == MOVE_BURN
-    return float(line[burn, X].max()) if burn.any() else -np.inf
+MEANDER_PATTERNS = ("FixedMeander", "RandomMeander", "CrossedMeander")
 
 
-def repeat_last_cluster_lines(clusters, radius_mm):
-    """Cylinder hatching (flat layers: x = arc length in mm around the cluster middle, before wrapping): every
-    cluster starts by repeating, for each colour layer of the cluster before it, that layer's line reaching furthest
-    towards it, moved into its own coordinates (the cluster rotation differs by ref_position[3]). The repeated line
-    burns the same place on the workpiece again from the next cluster's position and closes gaps at the seam.
-    Layers are matched by colour and order (CrossedMeander has two layers per colour); a colour the next cluster
-    does not have gets a layer of its own at the start of the cluster."""
-    originals = [[list(layer.polylines) for layer in cluster.data] for cluster in clusters]
-    for c in range(1, len(clusters)):
-        previous, current = clusters[c - 1], clusters[c]
-        shift = (current.ref_position[3] - previous.ref_position[3]) / 360.0 * 2 * np.pi * radius_mm
-        used = defaultdict(int)  # colour -> layers of that colour matched so far
-        inserted = 0
-        for layer, lines in zip(previous.data, originals[c - 1]):
-            candidates = [line for line in lines if np.isfinite(_reach(line))]
-            if not candidates:
-                continue
-            moved = max(candidates, key=_reach).copy()
-            moved[:, X] -= shift
-            k = used[layer.color]
-            used[layer.color] += 1
-            same = [i for i, other in enumerate(current.data) if other.color == layer.color]
-            if k < len(same):
-                index = same[k]
-                current.data[index] = dataclasses.replace(
-                    current.data[index], polylines=[moved] + list(current.data[index].polylines))
-            else:
-                current.data.insert(inserted, dataclasses.replace(layer, polylines=[moved]))
-                inserted += 1
-    return clusters
-
-
-def _to_layer(color, line_collection, hatch=None):
-    """One hatched colour: list of row lists -> Layer with polyline arrays (hatch: how it was hatched)."""
+def _to_layer(color, line_collection, hatch=None, approach=None):
+    """One hatched colour: list of row lists -> Layer with polyline arrays (hatch: how it was hatched, approach: the
+    sweep normals of core.approach)."""
     return Layer((int(color[0]), int(color[1]), int(color[2])), [polyline(rows) for rows in line_collection],
-                 hatch=dict(hatch) if hatch else None)
+                 hatch=dict(hatch) if hatch else None, approach=approach)
 
 '''
 This module contains the Hatcher class, which is responsible for generating hatching patterns based on the input image and user settings. 
-It includes methods for creating different hatch patterns, calculating clusters for hatching, and managing the hatching process in a separate thread to keep the GUI responsive.
+It includes methods for creating different hatch patterns, calculating cylinder blocks for hatching, and managing the hatching process in a separate thread to keep the GUI responsive.
 
 DATA-ARCHITECTURE (see core/toolpath.py):
-- HatchData: a list of HatchClusters and a type description.
-- HatchCluster: one part of the image (cylindrical hatching may split the image). `data` is a list of Layers,
-  plus the input image matrix of the cluster, its reference position and the cylinder radius.
+- HatchData: a list of HatchBlocks and a type description.
+- HatchBlock: one part of the image (cylindrical hatching may split the image). `data` is a list of Layers,
+  plus the input image matrix of the block, its reference position and the cylinder radius.
 - Layer: all polylines of one colour, with colour, speed and power of that colour.
 - Polyline: float ndarray (N, 4) with rows (x, y, z, move) in mm; move is MOVE_TRAVEL / MOVE_BURN / MOVE_RAPID.
 '''
@@ -217,7 +176,6 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
         self.data_handler = data_handler
         self.gui = gui
         self.hatch_data = HatchData([], "")
-        self.clusters = None
         self.image_matrix = None
         self.open_contours = []  # core.contours.find_open_contours of the last contour toolpath
         self.pixel_per_mm = None
@@ -271,7 +229,7 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
         self.cyl_rad_spinbox.setValue(100)
         self.hatch_precision_spinbox.setValue(0.01)  # P12.14: 10 um
 
-        # cylinder hatching: cluster width next to the cylinder radius, the precision in its own row below
+        # cylinder hatching: block width next to the cylinder radius, the precision in its own row below
         grid = gui.hatch_grid
         _move(grid, gui.hatch_image_button, 7, 0, 1, 2)
         _move(grid, gui.load_db_hatch_settings_button, 7, 2)
@@ -279,20 +237,16 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
         _move(grid, self.cyl_rad_spinbox, 5, 1)
         _move(grid, gui.hatch_precision_label, 6, 0)
         _move(grid, self.hatch_precision_spinbox, 6, 1)
-        gui.cyl_cluster_width_label = QtWidgets.QLabel("Cl. width", objectName="cyl_cluster_width_label")
-        gui.cyl_cluster_width_label.setToolTip("Cylinder hatching: cluster width (mm)")
-        self.cyl_cluster_width_spinbox = make_cluster_width_spinbox(gui, self.cyl_rad_spinbox,
-                                                                    "cyl_cluster_width_spinbox")
-        grid.addWidget(gui.cyl_cluster_width_label, 4, 2)
-        grid.addWidget(self.cyl_cluster_width_spinbox, 5, 2)
+        gui.cyl_block_width_label = QtWidgets.QLabel("Bl. width", objectName="cyl_block_width_label")
+        gui.cyl_block_width_label.setToolTip("Cylinder hatching: block width (mm)")
+        self.cyl_block_width_spinbox = make_block_width_spinbox(gui, self.cyl_rad_spinbox,
+                                                                    "cyl_block_width_spinbox")
+        grid.addWidget(gui.cyl_block_width_label, 4, 2)
+        grid.addWidget(self.cyl_block_width_spinbox, 5, 2)
 
         # Smart Hatching (one tick box here, an independent one in the Automation section)
         self.smart_hatching_checkbox = add_smart_hatching_checkbox(
             gui, gui.hatch_grid, (gui.hatch_image_button, gui.load_db_hatch_settings_button), "smart_hatching_checkbox")
-        # cylinder hatching: repeat the line at the seam of the cluster before (one tick box here, one in Automation)
-        self.repeat_cluster_line_checkbox = add_repeat_cluster_line_checkbox(
-            gui, gui.hatch_grid, (gui.hatch_image_button, gui.load_db_hatch_settings_button),
-            "repeat_cluster_line_checkbox")
         # Clustering section: () -> [(colour (r, g, b), bool mask (H, W) in image orientation)] of the active image
         self.hatch_masks_provider = None
 
@@ -328,10 +282,9 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
         # Enable/disable the cylinder radius spinbox based on the selected hatch mode
         text = self.hatch_mode_combobox.currentText()
         self.cyl_rad_spinbox.setEnabled(text != "Flat")
-        self.cyl_cluster_width_spinbox.setEnabled(text != "Flat")
-        self.repeat_cluster_line_checkbox.setEnabled(text != "Flat")
+        self.cyl_block_width_spinbox.setEnabled(text != "Flat")
 
-    def calculate_clusters(self, hatch_mode, workpiece_radius, cluster_width_mm=0):
+    def calculate_blocks(self, hatch_mode, workpiece_radius, block_width_mm=0):
         hatch_data= HatchData([], "")
         image_matrix = self.image_matrix #np.flipud(self.image_matrix)
 
@@ -356,38 +309,38 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
                 self.center_for_hatch = [(image_matrix.shape[1]-1)/2,
                                 (image_matrix.shape[0]-1)/2]
             
-            # clusters of the chosen width; the laser distance always splits further
-            ranges = cluster_ranges(image_width_px, self.pixel_per_mm, radius_mm, max_angle_allowed, cluster_width_mm)
+            # blocks of the chosen width; the laser distance always splits further
+            ranges = block_ranges(image_width_px, self.pixel_per_mm, radius_mm, max_angle_allowed, block_width_mm)
             if len(ranges) > 1:
                 for start_x, end_x in ranges:
-                    cluster_matrix = image_matrix[:, start_x:end_x]
-                    # pixel i covers [i - 0.5, i + 0.5]: the middle of the cluster is (start + end - 1) / 2, as its
-                    # hatch centre below (was (start + end) / 2: every cluster turned by half a pixel)
-                    cluster_mid_x_rel_to_image_center = ((start_x + end_x - 1) / 2 - self.center_for_hatch[0]) / self.pixel_per_mm
-                    angle_for_cluster_mid = (cluster_mid_x_rel_to_image_center/(2*radius_mm*np.pi) * 360) #*-1 #invert angle for correct rotation direction
-                    ref_position = [0, 0, 0, angle_for_cluster_mid]  # x, y, z, rotation
-                    cluster_center_for_hatch = [(cluster_matrix.shape[1]-1)/2, self.center_for_hatch[1], 0]
-                    strip = HatchCluster(None, cluster_matrix, ref_position, cluster_center_for_hatch, radius_mm)
+                    block_matrix = image_matrix[:, start_x:end_x]
+                    # pixel i covers [i - 0.5, i + 0.5]: the middle of the block is (start + end - 1) / 2, as its
+                    # hatch centre below (was (start + end) / 2: every block turned by half a pixel)
+                    block_mid_x_rel_to_image_center = ((start_x + end_x - 1) / 2 - self.center_for_hatch[0]) / self.pixel_per_mm
+                    angle_for_block_mid = (block_mid_x_rel_to_image_center/(2*radius_mm*np.pi) * 360) #*-1 #invert angle for correct rotation direction
+                    ref_position = [0, 0, 0, angle_for_block_mid]  # x, y, z, rotation
+                    block_center = [(block_matrix.shape[1]-1)/2, self.center_for_hatch[1], 0]
+                    strip = HatchBlock(None, block_matrix, ref_position, block_center, radius_mm)
                     strip.pixel_offset = start_x  # (hatch masks are cut like the image)
-                    hatch_data.hatch_clusters.append(strip)
-                self._set_grid(hatch_data.hatch_clusters, ranges, hatch_mode, radius_mm)
+                    hatch_data.blocks.append(strip)
+                self._set_grid(hatch_data.blocks, ranges, hatch_mode, radius_mm)
                 return hatch_data
         else:
             radius_mm = 0  # Not used for non-cylindrical hatching
 
-        #if not cylindrical hatching or image fits within laser distance, return single cluster
-        hatch_data.hatch_clusters.append(HatchCluster(None, image_matrix, ref_position=[0,0,0,0], cluster_center_for_hatch=self.center_for_hatch, cylinder_radius=radius_mm))
+        #if not cylindrical hatching or image fits within laser distance, return a single block
+        hatch_data.blocks.append(HatchBlock(None, image_matrix, ref_position=[0,0,0,0], block_center=self.center_for_hatch, cylinder_radius=radius_mm))
         if hatch_mode in ["CylEquidistX", "CylEquidistRad"]:
-            self._set_grid(hatch_data.hatch_clusters, None, hatch_mode, radius_mm)
+            self._set_grid(hatch_data.blocks, None, hatch_mode, radius_mm)
 
         return hatch_data
 
-    def _set_grid(self, clusters, ranges, hatch_mode, radius_mm):
-        """Cylinder hatching: one pattern grid over all clusters. Every cluster gets `grid_origin`, the hatch centre
+    def _set_grid(self, blocks, ranges, hatch_mode, radius_mm):
+        """Cylinder hatching: one pattern grid over all blocks. Every block gets `grid_origin`, the hatch centre
         of the image in its line space (hatching.to_line_x), and `grid_extent`, the largest distance (pixels) from
         the hatch centre to a corner of the image.
         CylEquidistRad: the line space is the image (arc length), the grid runs on exactly. CylEquidistX: every
-        cluster has its own projection; the origin is carried from cluster to cluster so that the line distance in
+        block has its own projection; the origin is carried from block to block so that the line distance in
         projection is kept across the border (gap = rest before the border in the one + rest after it in the other
         projection)."""
         height, width = self.image_matrix.shape[:2]
@@ -395,12 +348,12 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
         extent = max(np.hypot(x - xg, y - yc) for x in (-0.5, width - 0.5) for y in (-0.5, height - 0.5))
         if ranges is None:
             ranges = [(0, width)]
-            mids = [xg]  # one cluster: centred on the hatch centre
+            mids = [xg]  # one block: centred on the hatch centre
         else:
             mids = [(end - start - 1) / 2 for start, end in ranges]
         cyl_rad = radius_mm * self.pixel_per_mm
 
-        def line_x(c, x):  # x in cluster c's pixels -> its line space
+        def line_x(c, x):  # x in block c's pixels -> its line space
             return float(hatching.to_line_x(x, mids[c], cyl_rad, hatch_mode))
         anchor = next((c for c, (start, end) in enumerate(ranges) if start - 0.5 <= xg < end - 0.5),
                       0 if xg < 0 else len(ranges) - 1)
@@ -412,9 +365,9 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
         for c in range(anchor - 1, -1, -1):
             border = ranges[c][1] - ranges[c][0] - 0.5
             origins[c] = origins[c + 1] - (line_x(c + 1, -0.5) - line_x(c, border))
-        for cluster, origin in zip(clusters, origins):
-            cluster.grid_origin = [origin, yc]
-            cluster.grid_extent = float(extent)
+        for block, origin in zip(blocks, origins):
+            block.grid_origin = [origin, yc]
+            block.grid_extent = float(extent)
 
     def collect_hatch_settings(self, mode="manual", **overrides):
         """Read all hatch parameters from the GUI. Must run on the GUI thread."""
@@ -427,12 +380,11 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
             hatch_dist_min=self.hatch_dist_min_spinbox.value(),
             hatch_dist_max=self.hatch_dist_max_spinbox.value(),
             cyl_rad_mm=self.cyl_rad_spinbox.value(),
-            cyl_cluster_width_mm=self.cyl_cluster_width_spinbox.value(),
+            cyl_block_width_mm=self.cyl_block_width_spinbox.value(),
             hatch_mode=self.hatch_mode_combobox.currentText(),
             stepsize_mm=self.hatch_precision_spinbox.value(),
             random_seed=self.random_seed_spinbox.value(),
             smart_hatching=self.smart_hatching_checkbox.isChecked(),
-            repeat_cluster_line=self.repeat_cluster_line_checkbox.isChecked(),
         )
         settings.update(overrides)
         # hatch masks only cut colours into clusters with Smart Hatching (read here: GUI thread)
@@ -507,8 +459,8 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
 
     def create_hatching_worker(self, mode="manual", db_color_palette=None, hatch_pattern=None, hatch_angle=None,
                                hatch_dist_mode="Fixed", hatch_dist_min=None, hatch_dist_max=None, cyl_rad_mm=None,
-                               cyl_cluster_width_mm=0, hatch_mode=None, stepsize_mm=None, random_seed=0, smart_hatching=False,
-                               hatch_masks=(), repeat_cluster_line=False):
+                               cyl_block_width_mm=0, hatch_mode=None, stepsize_mm=None, random_seed=0, smart_hatching=False,
+                               hatch_masks=()):
         """Runs in the worker thread: must not touch any widget."""
         try:
             self.get_handler_data()
@@ -518,24 +470,24 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
             if self.hatching_cancelled:
                 return None
 
-            #divde the image into clusters to hatch and store in appropriate output format already. then loop over all clusters
-            hatch_data = self.calculate_clusters(hatch_mode, cyl_rad_mm, cyl_cluster_width_mm)
+            #divide the image into blocks to hatch (cylinder) and store in the output format already, then loop over them
+            hatch_data = self.calculate_blocks(hatch_mode, cyl_rad_mm, cyl_block_width_mm)
             if hatch_data is None:
                 self._hatch_error = "The image is too wide to be wrapped around the cylinder (more than 360 degrees)."
                 return None
 
             rng = random.Random(random_seed) if random_seed else random
-            pattern_state = {} if hatch_mode in ["CylEquidistX", "CylEquidistRad"] else None  # same values in all clusters
-            for idx, hatch_cluster in enumerate(hatch_data.hatch_clusters):
-                cluster_progress = (idx+1)/len(hatch_data.hatch_clusters)*100
-                #first get the colors of the cluster (as label image, transparent = -1)
-                labels, color_list = hatching.label_colors(hatch_cluster.input_matrix)
-                masks = self._cluster_masks(hatch_masks, hatch_cluster, labels.shape) if smart_hatching else {}
-                hatch_cluster.data = self.hatch_cluster(
+            pattern_state = {} if hatch_mode in ["CylEquidistX", "CylEquidistRad"] else None  # same values in all blocks
+            for idx, block in enumerate(hatch_data.blocks):
+                block_progress = (idx+1)/len(hatch_data.blocks)*100
+                #first get the colors of the block (as label image, transparent = -1)
+                labels, color_list = hatching.label_colors(block.input_matrix)
+                masks = self._block_masks(hatch_masks, block, labels.shape) if smart_hatching else {}
+                block.data = self.hatch_block(
                     smart_hatching=smart_hatching,
                     color_masks=masks,
                     labels = labels,
-                    cluster_center_for_hatch = hatch_cluster.cluster_center_for_hatch,
+                    block_center = block.block_center,
                     mode=mode,
                     color_list=color_list,
                     hatch_pattern=hatch_pattern,
@@ -547,13 +499,13 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
                     hatch_mode=hatch_mode,
                     stepsize_mm=stepsize_mm,
                     db_color_palette=db_color_palette,
-                    cluster_progress = cluster_progress,
+                    block_progress = block_progress,
                     rng = rng,
-                    grid_origin=getattr(hatch_cluster, "grid_origin", None),
-                    grid_extent=getattr(hatch_cluster, "grid_extent", None),
+                    grid_origin=getattr(block, "grid_origin", None),
+                    grid_extent=getattr(block, "grid_extent", None),
                     pattern_state=pattern_state,
                 )
-                if hatch_cluster.data == 0 or hatch_cluster.data is None:
+                if block.data == 0 or block.data is None:
                     return None
 
             if mode == "automatic":
@@ -567,10 +519,8 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
             if self.hatching_cancelled:
                 return None
             if hatch_mode in ["CylEquidistX", "CylEquidistRad"]:
-                if repeat_cluster_line and len(hatch_data.hatch_clusters) > 1:  # on the flat data, before wrapping
-                    repeat_last_cluster_lines(hatch_data.hatch_clusters, cyl_rad_mm)
-                for hatch_cluster in hatch_data.hatch_clusters:
-                    hatch_cluster.data = self.make_hatch_cylindrical(hatch_cluster.data, cyl_rad_mm)
+                for block in hatch_data.blocks:
+                    block.data = self.make_hatch_cylindrical(block.data, cyl_rad_mm)
                 hatch_data.type += f" and {hatch_mode}"
             height_px, width_px = self.image_matrix.shape[:2]
             cylinder = hatch_mode in ["CylEquidistX", "CylEquidistRad"]
@@ -578,11 +528,10 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
                 "mode": "automatic (colour profile)" if mode == "automatic" else "manual",
                 "hatch mode": hatch_mode,
                 "cylinder radius (mm)": cyl_rad_mm if cylinder else None,
-                "cluster width (mm)": (cyl_cluster_width_mm or "unlimited") if cylinder else None,
+                "block width (mm)": (cyl_block_width_mm or "unlimited") if cylinder else None,
                 "line distance mode": None if mode == "automatic" else hatch_dist_mode,
                 "precision (mm)": stepsize_mm,
                 "smart hatching": "on" if smart_hatching else "off",
-                "repeat last cluster line": ("on" if repeat_cluster_line else "off") if cylinder else None,
                 "random seed": random_seed or "new every time",
                 "image": f"{width_px} x {height_px} px, {width_px / self.pixel_per_mm:.2f} x "
                          f"{height_px / self.pixel_per_mm:.2f} mm ({self.pixel_per_mm:.3f} px/mm)",
@@ -590,13 +539,13 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
             return hatch_data
 
         except Exception as e:
-            log.exception("Error hatching clusters")
+            log.exception("Error hatching")
             self._hatch_error = str(e)
             return None
 
-    def _cluster_masks(self, hatch_masks, hatch_cluster, shape):
-        """{colour: [bool masks]} cut and flipped like the hatch cluster's image (row 0 = bottom row)."""
-        offset = getattr(hatch_cluster, "pixel_offset", 0)
+    def _block_masks(self, hatch_masks, block, shape):
+        """{colour: [bool masks]} cut and flipped like the block's image (row 0 = bottom row)."""
+        offset = getattr(block, "pixel_offset", 0)
         out = {}
         for color, mask in hatch_masks or ():
             flipped = np.flipud(np.asarray(mask, dtype=bool))[:, offset:offset + shape[1]]
@@ -658,16 +607,16 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
                 parser.apply_db_parameters(param, palette)
         return param
 
-    def hatch_cluster(self, labels, cluster_center_for_hatch, mode="manual", color_list=None, hatch_pattern="RandomMeander", hatch_angle=90, hatch_dist_mode="ColorRanged", hatch_dist_min=300, hatch_dist_max=700, cyl_rad_mm = 100, hatch_mode = "Flat", stepsize_mm = 0.1, db_color_palette=None, cluster_progress=0, rng=random, smart_hatching=False, color_masks=None, grid_origin=None, grid_extent=None, pattern_state=None):
-        """Hatch every colour of one cluster. labels: label image from hatching.label_colors, color_list: its colours.
+    def hatch_block(self, labels, block_center, mode="manual", color_list=None, hatch_pattern="RandomMeander", hatch_angle=90, hatch_dist_mode="ColorRanged", hatch_dist_min=300, hatch_dist_max=700, cyl_rad_mm = 100, hatch_mode = "Flat", stepsize_mm = 0.1, db_color_palette=None, block_progress=0, rng=random, smart_hatching=False, color_masks=None, grid_origin=None, grid_extent=None, pattern_state=None):
+        """Hatch every colour of one block. labels: label image from hatching.label_colors, color_list: its colours.
         smart_hatching: the separate clusters of a colour one after the other (core.smart_hatch), color_masks:
         {colour: [bool masks]} hatch masks that cut a colour into further clusters.
-        grid_origin / grid_extent / pattern_state (cylinder): the pattern on one grid over all clusters
+        grid_origin / grid_extent / pattern_state (cylinder): the pattern on one grid over all blocks
         (see _set_grid), every colour worked in +x direction - the direction of rotation."""
-        hatched_cluster = []
+        hatched_block = []
         position = None  # Smart Hatching: where the laser is (mm), the next cluster is the nearest
         cyl_rad = cyl_rad_mm * self.pixel_per_mm
-        center = cluster_center_for_hatch
+        center = block_center
         step_size = stepsize_mm * self.pixel_per_mm  # Step size in pixels
 
         for color_index, color in enumerate(color_list):
@@ -691,7 +640,7 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
             hatch_distance = hatch_distance * self.pixel_per_mm  # Hatch distance in pixels
 
             def progress(fraction, done=color_index):
-                self._report_progress(np.ceil((done + fraction) / len(color_list) * cluster_progress))
+                self._report_progress(np.ceil((done + fraction) / len(color_list) * block_progress))
                 return self.hatching_cancelled
 
             make = _pattern(hatch_pattern, hatch_angle, hatch_distance, step_size, center, self.pixel_per_mm,
@@ -701,13 +650,13 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
                 continue
             if grid_origin is not None and hatch_pattern in ("Circular", "Spiral", "Radial") \
                     and grid_origin[0] > center[0] + 0.5:
-                # the cluster lies left of the pattern centre: from outside in, so it is worked in +x direction
+                # the block lies left of the pattern centre: from outside in, so it is worked in +x direction
                 info = make.info
                 make = (lambda inner: lambda lab, t, p: [None if lines is None else hatching.reverse_path(lines)
                                                          for lines in inner(lab, t, p)])(make)
                 make.info = info
             if grid_origin is not None:
-                # every colour starts at the border to the cluster before (direction of rotation)
+                # every colour starts at the border to the block before (direction of rotation)
                 position = np.array([(-0.5 - center[0]) / self.pixel_per_mm,
                                      0.0 if position is None else float(position[1])])
             if smart_hatching:
@@ -715,25 +664,33 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
                 # lines are cut at the mask edges)
                 masks = (color_masks or {}).get(tuple(int(v) for v in color), [])
                 section_labels, targets = smart_hatch.split_sections(labels, color_index, masks)
-                passes = None
+                results = []
                 for k, target in enumerate(targets):
                     result = make(section_labels, target,
                                   lambda f, k=k: progress((k + f) / len(targets)))
                     if result is None or any(lines is None for lines in result):  # cancelled
                         return None
-                    passes = result if passes is None else [a + b for a, b in zip(passes, result)]
-                ordered, position = smart_hatch.smart_order(passes, section_labels, targets, center,
-                                                            self.pixel_per_mm, position)
-                hatched_cluster.append(_to_layer(color, ordered, make.info))
+                    results.append(result)
+                passes = [[line for result in results for line in result[p]] for p in range(len(results[0]))] \
+                    if results else []
+                chunks = [result[p] for p in range(len(results[0])) for result in results] if results else []
+                sequences, position = smart_hatch.smart_order_sequences(passes, section_labels, targets, center,
+                                                                        self.pixel_per_mm, position, chunks)
+                ordered = [line for sequence in sequences for line in sequence]
+                approach = approach_normals(sequences) if hatch_pattern in MEANDER_PATTERNS else None
+                hatched_block.append(_to_layer(color, ordered, make.info, approach))
             else:
                 line_collections = make(labels, color_index, progress)
                 if any(lines is None for lines in line_collections):  # cancelled
                     return None
-                hatched_cluster.extend(_to_layer(color, lines, make.info) for lines in line_collections)
+                hatched_block.extend(
+                    _to_layer(color, lines, make.info,
+                              approach_normals([lines]) if hatch_pattern in MEANDER_PATTERNS else None)
+                    for lines in line_collections)
 
             # Update progress bar
-            self._report_progress(np.ceil((color_index + 1) / len(color_list) * cluster_progress))
-        return hatched_cluster
+            self._report_progress(np.ceil((color_index + 1) / len(color_list) * block_progress))
+        return hatched_block
 
     def make_hatch_cylindrical(self, layers, cyl_rad_mm=100):
         """Wrap flat layers around a cylinder of radius cyl_rad_mm (x becomes the arc length)."""
@@ -744,8 +701,9 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
             if self.hatching_cancelled:
                 return None
 
-            polylines_cyl = []
-            for line in layer.polylines:
+            polylines_cyl, approach_cyl = [], []
+            approach = layer.approach or [None] * len(layer.polylines)
+            for line, normal in zip(layer.polylines, approach):
                 if len(line) == 2:  # a single straight line: subdivide in 100 um steps along x before bending
                     num_nodes = int(np.ceil(max(np.abs(line[0, X] - line[1, X]) * 10, 2)))
                     line = np.column_stack([
@@ -760,7 +718,9 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
                 angle = line[:, X] / radius
                 polylines_cyl.append(np.column_stack([
                     radius * np.sin(angle), line[:, Y], radius * np.cos(angle) - radius, line[:, MOVE]]))
-            layers_cylindrical.append(dataclasses.replace(layer, polylines=polylines_cyl))
+                approach_cyl.append(wrap_normal(normal, line[0, X], radius))
+            layers_cylindrical.append(dataclasses.replace(
+                layer, polylines=polylines_cyl, approach=approach_cyl if layer.approach else None))
         return layers_cylindrical
     
     def create_contours(self):
@@ -787,8 +747,8 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
                 np.zeros(len(pixels)),
                 moves,
             ]))
-        cluster = HatchCluster([Layer((0, 0, 0), polylines)], self.image_matrix, ref_position=[0,0,0,0], cluster_center_for_hatch=self.center_for_hatch, cylinder_radius=0)
-        self.hatch_data = HatchData([cluster], "Contours")
+        block = HatchBlock([Layer((0, 0, 0), polylines)], self.image_matrix, ref_position=[0,0,0,0], block_center=self.center_for_hatch, cylinder_radius=0)
+        self.hatch_data = HatchData([block], "Contours")
         self.hatch_data.settings = {"kerf (mm)": self.contour_kerf_spinbox.value()}
         self.set_handler_data()
         self.open_contours = contour_tools.find_open_contours(valid)
@@ -835,8 +795,8 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
         offset = np.min(np.concatenate(polylines), axis=0)
         line_collection = [[(px, py, 0, MOVE_TRAVEL if i == 0 else MOVE_BURN) for i, (px, py) in enumerate(poly - offset)]
                            for poly in polylines]
-        cluster_data = [_to_layer((0, 0, 0), line_collection)]
-        self.hatch_data = HatchData([HatchCluster(cluster_data, None, ref_position=[0,0,0,0], cluster_center_for_hatch=None, cylinder_radius=0)], "DXF_Imported")
+        block_data = [_to_layer((0, 0, 0), line_collection)]
+        self.hatch_data = HatchData([HatchBlock(block_data, None, ref_position=[0,0,0,0], block_center=None, cylinder_radius=0)], "DXF_Imported")
         self.set_handler_data()
 
  

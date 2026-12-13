@@ -1,7 +1,7 @@
 import json
 import logging
-from PyQt6 import QtWidgets, QtGui, QtCore
-from core import machine
+from PyQt6 import QtWidgets, QtGui
+import MachineProfileEditor
 from PyQt6.QtWidgets import QFileDialog
 from Database.database_main import DatabaseNavigatorWidget,NavigatorMode
 import theme
@@ -28,14 +28,12 @@ HATCHING_SETTINGS = {
     'hatch_dist_max': 'hatch_dist_max_spinbox',
     'hatch_mode': 'hatch_mode_combobox',
     'cyl_rad': 'cyl_rad_spinbox',
-    'cyl_cluster_width': 'cyl_cluster_width_spinbox',
-    'automatic_cyl_cluster_width': 'automatic_cyl_cluster_width_spinbox',
+    'cyl_block_width': 'cyl_block_width_spinbox',
+    'automatic_cyl_block_width': 'automatic_cyl_block_width_spinbox',
     'hatch_precision': 'hatch_precision_spinbox',
     'random_seed': 'random_seed_spinbox',
     'smart_hatching': 'smart_hatching_checkbox',
     'automatic_smart_hatching': 'automatic_smart_hatching_checkbox',
-    'repeat_cluster_line': 'repeat_cluster_line_checkbox',
-    'automatic_repeat_cluster_line': 'automatic_repeat_cluster_line_checkbox',
     'contour_source': 'contour_source_combobox',
     'contour_kerf': 'contour_kerf_spinbox',  # after machine_profile: a saved value wins over the profile default
     'laser_mode': 'laser_mode_combobox',
@@ -51,10 +49,11 @@ HATCHING_SETTINGS = {
     'power_format': 'power_format_combobox',
     'power_mode': 'power_mode_combobox',
     'speed_format': 'speed_format_combobox',
-    'iterations': 'iterations_spinbox',
     'air_assist': 'air_assist_combobox',
     'enclosure_fan': 'enclosure_fan_spinbox',  # after machine_profile: a saved value wins over the profile default
 }
+# config keys that were renamed (configs written before keep loading)
+RENAMED_KEYS = {'cyl_cluster_width': 'cyl_block_width', 'automatic_cyl_cluster_width': 'automatic_cyl_block_width'}
 # P10: combobox options that were renamed (configs written before keep loading)
 RENAMED_OPTIONS = {"constant (max. Val.)": "max", "color-scaled": "scaled", "test_structure": "test"}
 
@@ -62,7 +61,7 @@ ALL_SETTINGS = {**IMAGE_SETTINGS, **HATCHING_SETTINGS}
 
 
 class Settings:
-    def __init__(self, gui):
+    def __init__(self, gui, parser=None):
         self.gui = gui
 
         # Create File Menu
@@ -73,13 +72,16 @@ class Settings:
         self.actionSave_Config.triggered.connect(self.save_config)
         self.actionOpenColorDatabase = gui.actionOpenColorDatabase
         self.actionOpenColorDatabase.triggered.connect(self.open_color_database)
-        self.action_open_profiles = QtGui.QAction("Open Machine Profiles Folder", gui)
-        self.action_open_profiles.triggered.connect(
-            lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(machine.USER_DIR))))
+        self.parser = parser
+        self.action_edit_profiles = QtGui.QAction("Edit Machine Profiles", gui)
+        self.action_edit_profiles.triggered.connect(self.edit_machine_profiles)
         for menu in gui.menubar.findChildren(QtWidgets.QMenu):
             if self.actionOpenColorDatabase in menu.actions():
-                menu.addAction(self.action_open_profiles)
+                menu.addAction(self.action_edit_profiles)
                 break
+
+    def edit_machine_profiles(self):
+        MachineProfileEditor.MachineProfileEditor(self.gui, self.parser).exec()
 
     def load_config(self):
         file_path, _ = QFileDialog.getOpenFileName(self.gui, "Load Configuration", "", "JSON Files (*.json)")  # native
@@ -91,6 +93,7 @@ class Settings:
     def apply_settings(self, settings):
         """Apply the settings present in the dict; unknown keys are ignored."""
         for key, value in settings.items():
+            key = RENAMED_KEYS.get(key, key)
             if key not in ALL_SETTINGS:
                 continue
             widget = getattr(self.gui, ALL_SETTINGS[key])

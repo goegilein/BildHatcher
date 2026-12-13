@@ -93,7 +93,7 @@ def test_shapes_mode_default_and_closed_toolpath(app_components, motifs, monkeyp
     assert c.data_handler.open_contours == []
     c.image_hatcher.contour_from_image()
     assert not warnings
-    for poly in c.data_handler.hatch_data.hatch_clusters[0].data[0].polylines:
+    for poly in c.data_handler.hatch_data.blocks[0].data[0].polylines:
         assert np.array_equal(poly[0, :2], poly[-1, :2])
 
 

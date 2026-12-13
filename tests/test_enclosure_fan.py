@@ -22,22 +22,22 @@ def test_the_field_sets_the_fan_of_the_process_block(app_components):
     load_image(c, make_test_image())
     run_hatching(c, pattern="FixedMeander", angle=0.0)
     gui.enclosure_fan_spinbox.setValue(35)
-    c.parser.add_process_block(1)
-    block = c.parser.process_listWidget.item(0).data(QtCore.Qt.ItemDataRole.UserRole)
+    c.parser.add_process_block()
+    block = c.parser.process_listWidget.item(0).data(QtCore.Qt.ItemDataRole.UserRole)[0]
     assert block.enclosure_fan == 35
     from core import gcode
-    assert any(line.startswith("M2000 W2 P35") for line in gcode.generate_gcode(block, 0))
+    assert any(line.startswith("M2000 W2 P35") for line in gcode.generate_gcode(block))
 
 
 def test_profile_switch_sets_its_default(app_components):
     c, gui = app_components, app_components.gui
     name = c.data_handler.machine_profile.name
     original = c.parser.profiles[name]
-    c.parser.profiles[name] = dataclasses.replace(original, enclosure_fan_default=40)
+    c.parser.profiles[name] = dataclasses.replace(original, enclosure_fan_default=40, path=None)  # in memory only: not re-read
     try:
         c.parser.set_machine_profile(name)
         assert gui.enclosure_fan_spinbox.value() == 40
-        c.parser.profiles[name] = dataclasses.replace(original, enclosure_fan=[])  # no fan: field off
+        c.parser.profiles[name] = dataclasses.replace(original, enclosure_fan=[], path=None)  # no fan: field off
         c.parser.set_machine_profile(name)
         assert not gui.enclosure_fan_spinbox.isEnabled()
     finally:

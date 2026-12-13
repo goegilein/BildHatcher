@@ -32,7 +32,7 @@ def test_p44_random_seed_makes_random_patterns_reproducible(app_components):
     def hatch(pattern, seed, global_seed):
         app_components.gui.random_seed_spinbox.setValue(seed)
         result = run_hatching(app_components, pattern=pattern, seed=global_seed)  # seed= seeds the global random module
-        return [np.concatenate(layer.polylines) for layer in result.hatch_clusters[0].data]
+        return [np.concatenate(layer.polylines) for layer in result.blocks[0].data]
 
     load_image(app_components, make_test_image())
     for pattern in ("RandomMeander", "Circular"):

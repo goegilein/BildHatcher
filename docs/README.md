@@ -40,8 +40,8 @@ python -m pytest
 
 The tests run headless (`QT_QPA_PLATFORM=offscreen`, set in `tests/conftest.py`) and take a few seconds.
 `tests/test_characterization.py` compares the complete pipeline (image → hatching → post-processing → G-code)
-with the files in `tests/golden/`. If an output change is intended, regenerate them and document the change in
-`REVISION_PLAN.md`:
+with the files in `tests/golden/`. If an output change is intended, regenerate them and explain the change in the
+commit message:
 
 ```
 UPDATE_GOLDEN=1 python -m pytest tests/test_characterization.py
@@ -56,14 +56,14 @@ UPDATE_GOLDEN=1 python -m pytest tests/test_characterization.py
 | `Tools.py` | Hotkeys, active-tool indicator, tool wheel and canvas cursors (pen outline) for the colour tools |
 | `icons.py` | Pictograms for the code-built parts; the icons live in `GUI_Files/icons/<meaning>.svg` (origins and licences: `GUI_Files/icons/SOURCES.md`) |
 | `theme.py` | The app's look ("Atelier", after piupulaser.de), dark or bright (*Modes > Bright Mode*, remembered): renders `GUI_Files/styles/atelier.qss` with the mode's palette, loads the fonts, switches pictograms and code-drawn colours at run time |
-| `core/` | Processing without Qt: `image_doc` (RGBA image model), `hatching` (hatch patterns), `fill` (flood fill), `toolpath` (layer/polyline model), `postprocess`, `gcode`, `machine` (machine profiles) |
+| `core/` | Processing without Qt: `image_doc` (RGBA image model), `hatching` (hatch patterns), `smart_hatch` (clusters: connected areas of a colour), `approach` (backlash: first line of every meander sweep), `fill` (flood fill), `toolpath` (layer/polyline model), `postprocess` (process blocks, drive modes), `gcode`, `job_info`, `machine` (machine profiles) |
 | `ImageControlling.py` | Image list, load/save, size, rotate/mirror/crop, upscaling, zoom/pan |
 | `ImageEditing.py` | Adjustments, quantization, painting/fill, contours |
 | `Masks.py` | Mask drawing, editing and moving |
 | `ColorProfile.py` / `Preferences.py` | Active colour-database profile / remembered settings (`preferences.json`) |
 | `TextandGeometries.py` | Text and geometry overlays |
 | `NCDataGeneration.py` | Hatching UI and worker thread, contours/DXF import |
-| `Parsing.py` | Process blocks and export (G-code, J-code, txt) |
+| `Parsing.py` | Process list and export (G-code, J-code, txt): one process block = one file |
 | `Plotting.py` | 3D preview of the toolpath |
 | `DataHandling.py` | Application state: active image document, hatch data, masks, machine profile |
 | `UndoRedo.py` | Undo/redo |
@@ -73,6 +73,7 @@ UPDATE_GOLDEN=1 python -m pytest tests/test_characterization.py
 | `GUI_Files/fonts/` | Plus Jakarta Sans and Space Mono (SIL Open Font License, licence texts next to the fonts) |
 | `tools/make_icons.py` | Draws BildHatcher's own pictograms and cursors (dark-theme colours) |
 | `machine_profiles/` | Bundled machine profiles (JSON) |
+| `docs/` | This README and `Data-Architecture.pptx` (modules, image model, toolpath data model, pipeline); `docs/archive/` holds finished plans (`REVISION_PLAN.md`: revision 2.0) |
 
 Images are RGBA with a binary alpha: transparent pixels are background and never hatched (see
 `core/image_doc.py`). Toolpaths are lists of `Layer`s (one per colour) with polylines as numpy arrays
@@ -84,7 +85,7 @@ Images are RGBA with a binary alpha: transparent pixels are background and never
 
 - `laser_database.db` – the parameter database (copied from the bundled one on first start)
 - `machine_profiles/` – machine profiles; add a machine by copying and editing a JSON file
-  (fields: see `core/machine.py`), then restart. *Settings → Open Machine Profiles Folder* opens it.
+  (fields: see `core/machine.py`). *Settings → Edit Machine Profiles* edits them (Save writes the file and reloads it).
 - `libraries/realesrgan/` – the AI upscaling engine, downloaded on first use
 - `preferences.json` – remembered UI state and the active colour profile
 - `bildhatcher.log` – log file
@@ -99,4 +100,9 @@ Creates `dist/BildHatcher_v<version>.exe` (PyInstaller, one file). The version c
 
 ## Development
 
-The code revision 2.0 is tracked in `REVISION_PLAN.md` (status, bug list, decisions).
+The code revision 2.0 is finished; its plan (status, bug list, decisions, change log up to 2.3) is archived in
+`docs/archive/REVISION_PLAN.md`. The architecture is drawn in `docs/Data-Architecture.pptx`.
+
+Terms: a *cluster* is a connected area of one colour (Smart Hatching, Clustering section). Hatching produces
+*hatch blocks* (cylinder hatching cuts the image into blocks of the block width); every hatch block becomes exactly
+one *process block* = one `.nc` file with its J0 position (offset, turn of the rotary axis).

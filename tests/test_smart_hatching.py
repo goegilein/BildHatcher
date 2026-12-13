@@ -31,7 +31,7 @@ def _segments(polylines):
 
 
 def _layers(hatch):
-    return [layer for cluster in hatch.hatch_clusters for layer in cluster.data]
+    return [layer for cluster in hatch.blocks for layer in cluster.data]
 
 
 # --- core ---

@@ -113,7 +113,7 @@ def test_use_as_hatch_and_export_dxf(puzzler, tmp_path):
     gui.puzzle_new_button.click()
     lines = m.lines()
     hatch = m.use_as_hatch()
-    polylines = hatch.hatch_clusters[0].data[0].polylines
+    polylines = hatch.blocks[0].data[0].polylines
     assert len(polylines) == len(lines) and "Puzzle" in hatch.type
     ppm = c.data_handler.pixel_per_mm
     width_mm = np.ptp(np.concatenate([p[:, 0] for p in polylines]))
