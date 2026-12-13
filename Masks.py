@@ -41,6 +41,7 @@ class MaskTools:
         """Mask state and mask buttons (called from ImageColorer.__init__)."""
         # Lift off masks (P12.4): mask_info[i]['lift'] holds the floating pixels of a lifted mask
         self._lift_counter = 0
+        self._mask_move = None  # moving a (not lifted) mask with the mouse: its state while dragging
 
         # Add mask drawing functionality
         self.mask_drawing_on = False
@@ -95,6 +96,9 @@ class MaskTools:
         # Lift button: lifts the selected mask; for a lifted mask it imprints it (its checked state = lifted)
         self.move_masked_area_button = gui.move_masked_area_button
         self.move_masked_area_button.clicked.connect(self.lift_selected_or_imprint)
+        # Lift as copy: the same floating layer, but the image keeps the pixels (nothing is cut out)
+        self.lift_mask_copy_button = gui.lift_mask_copy_button
+        self.lift_mask_copy_button.clicked.connect(self.lift_selected_as_copy)
         # Imprint all lifted masks
         gui.imprint_mask_button.clicked.connect(self.imprint_all_masks)
         
@@ -432,11 +436,14 @@ class MaskTools:
         self.polygon_points = []
         self._polygon_cursor = None
 
-    def add_mask_done(self):
-        """A new mask was appended: list it and select it (it is the one the user wants to edit / move next)."""
+    def add_mask_done(self, description="Add Mask"):
+        """A new mask was appended: list it and select it (it is the one the user wants to edit / move next).
+        One undo step: the state before is the state without the new (last) mask."""
         self.refresh_mask_outlines()  # exact outline from the pixel coordinates (the drawing preview is rounded)
         self.update_masks_list_widget()
         self.masks_list_widget.setCurrentRow(len(self.data_handler.masks_list) - 1)
+        after = self._masks_state()
+        self._push_masks_action(after[:-1], after, description)
 
     def mask_name(self, list_item):
         text = list_item.text()
@@ -632,6 +639,7 @@ class MaskTools:
         mask_index = self.editing_mask_index
         overlay = self.data_handler.mask_overlays[mask_index]
         mask_info = self.data_handler.mask_info[mask_index]
+        before = self._masks_state()  # the mask itself changes only now (the drag moved its outline)
         
         x_canvas = event.position().x()
         y_canvas = event.position().y()
@@ -648,6 +656,7 @@ class MaskTools:
             self.update_polygon_handles_positions(mask_index, overlay)
         
         self.dragging_handle = None
+        self._push_masks_action(before, self._masks_state(), "Edit Mask")
 
     def update_rect_ellipse_mask_from_drag(self, mask_index, overlay, mask_info):
         """Update rectangle/ellipse mask after handle drag."""
@@ -819,14 +828,16 @@ class MaskTools:
         self.update_lift_controls()
 
     def delete_selected_mask(self):
-        """Delete the currently selected mask."""
+        """Delete the currently selected mask. A lifted mask is not imprinted: its floating pixels are dropped
+        with it (undo brings them back)."""
         selected_items = self.masks_list_widget.selectedItems()
         if selected_items:
             index = self.masks_list_widget.row(selected_items[0])
-            if self.is_lifted(index):
-                self.imprint_masks([index], "Imprint Mask")  # its pixels live only in the lift: keep them
+            before = self._masks_state()
             # the indices of the masks behind it shift: no mask stays selected
             self.deselect_mask()
+            if index < len(self.data_handler.mask_info):
+                self._remove_lift_items(index)
             self.data_handler.masks_list.pop(index)
             self.gui.image_scene.removeItem(self.data_handler.mask_overlays[index])
             self.data_handler.mask_overlays.pop(index)
@@ -835,6 +846,56 @@ class MaskTools:
             self.clear_edit_handles()
             self.update_masks_list_widget()
             self.update_lift_controls()
+            self._push_masks_action(before, self._masks_state(), "Delete Mask")
+
+    # --- copy / paste (Ctrl+C / Ctrl+V) ---
+    def copy_selected_mask(self):
+        """Ctrl+C: the selected mask as it is now (shape, pixels and - if lifted - its floating pixels)."""
+        index = self.editing_mask_index
+        if not 0 <= index < len(self.data_handler.mask_info):
+            return None
+        info = self.data_handler.mask_info[index]
+        data = {'type': info['type'], 'coords': info['coords'] if info['type'] != 'polygon' else list(info['coords']),
+                'name': info.get('name'), 'mask': self.data_handler.masks_list[index].copy()}
+        lift = info.get('lift')
+        if lift is not None:
+            data['lift'] = {'crop': lift['crop'].copy(), 'origin': lift['origin'], 'inside': lift['inside'].copy(),
+                            'offset': self._lift_offset(lift), 'rotation': lift['pixels'].rotation()}
+        return data
+
+    def paste_mask(self, data, dx, dy):
+        """Ctrl+V: append a copy of a copied mask moved by (dx, dy) image pixels and select it. A lifted mask
+        is pasted lifted, with a copy of its floating pixels (its layer is moved, as when dragging it)."""
+        image = self.data_handler.image_matrix
+        if data is None or image is None:
+            return None
+        shape = image.shape[:2]
+        lift = data.get('lift')
+        if lift is None:  # the mask itself moves
+            matrix = _shifted_matrix(_fit_matrix(data['mask'], shape), dx, dy)
+            coords = self._shifted_coords(data, dx, dy)
+        else:  # a lifted mask keeps its place, its layer moves
+            matrix = _fit_matrix(data['mask'], shape)
+            coords = data['coords'] if data['type'] != 'polygon' else list(data['coords'])
+        name = data.get('name')
+        info = {'type': data['type'], 'coords': coords}
+        if name:
+            info['name'] = name if name.endswith(" copy") else f"{name} copy"
+        overlay = {'rectangle': QtWidgets.QGraphicsRectItem, 'ellipse': QtWidgets.QGraphicsEllipseItem,
+                   'polygon': QtWidgets.QGraphicsPolygonItem}[data['type']]()
+        self.gui.image_scene.addItem(overlay)
+        self.data_handler.masks_list.append(matrix)
+        self.data_handler.mask_info.append(info)
+        self.data_handler.mask_overlays.append(overlay)
+        index = len(self.data_handler.mask_info) - 1
+        if lift is not None:
+            self._lift_counter = getattr(self, "_lift_counter", 0) + 1
+            ox, oy = lift['offset']
+            self._create_lift_items(index, lift['crop'].copy(), lift['origin'], (ox + dx, oy + dy),
+                                    self._lift_counter, lift['rotation'], lift['inside'].copy())
+        self.add_mask_done("Paste Mask")  # outline, list, selected; one undo step
+        self.update_lift_controls()
+        return info
 
     def delete_all_masks(self):
         """Clear all masks."""
@@ -844,8 +905,9 @@ class MaskTools:
             QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No
         )
         if reply == QtWidgets.QMessageBox.StandardButton.Yes:
-            self.imprint_all_masks()  # lifted pixels are not lost
+            before = self._masks_state()  # lifted masks are dropped with their floating pixels (no imprint)
             self.reset_masks()
+            self._push_masks_action(before, self._masks_state(), "Delete All Masks")
 
     def reset_masks(self):
         """Remove all masks without asking (also used when the image size changes, B17)."""
@@ -955,20 +1017,70 @@ class MaskTools:
 
     def select_mask_at(self, event):
         """P12.5: a click into the image selects the (not lifted) mask under the mouse – the last drawn one when
-        masks overlap. Clicks on lifted masks, their handles and text / geometry overlays are theirs."""
+        masks overlap. Clicks on lifted masks, their handles and text / geometry overlays are theirs.
+        Returns the index of the selected mask, or None."""
         for item in self.gui.image_canvas.items(event.pos()):
             if isinstance(item, (LiftedMaskItem, RotateHandle)) or \
                     item.flags() & QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsSelectable:
-                return
+                return None
         if self.data_handler.image_matrix is None:
-            return
+            return None
         x, y = self.data_handler.canvas_to_image_coords(event.position().x(), event.position().y())
         for index in range(len(self.data_handler.masks_list) - 1, -1, -1):
             mask = self.data_handler.masks_list[index]
             if not self.is_lifted(index) and 0 <= y < mask.shape[0] and 0 <= x < mask.shape[1] and mask[y, x] == 1:
                 if self.masks_list_widget.currentRow() != index:
                     self.masks_list_widget.setCurrentRow(index)
-                return
+                return index
+        return None
+
+    # --- moving a (not lifted) mask: only the mask moves, the image stays as it is ---
+    def start_mask_move(self, event):
+        """A press on a mask (no tool on): select it and start moving it."""
+        index = self.select_mask_at(event)
+        self._mask_move = None
+        if index is None:
+            return False
+        start = self.data_handler.canvas_to_image_coords(event.position().x(), event.position().y())
+        self._mask_move = {'index': index, 'start': start, 'offset': (0, 0), 'before': self._masks_state(),
+                           'handles': bool(self.edit_handles)}
+        return True
+
+    def is_moving_mask(self):
+        return getattr(self, "_mask_move", None) is not None
+
+    def drag_mask_move(self, event):
+        """The dashed frame follows the mouse in whole pixels (the mask itself moves on release)."""
+        move = self._mask_move
+        x, y = self.data_handler.canvas_to_image_coords(event.position().x(), event.position().y())
+        offset = (x - move['start'][0], y - move['start'][1])
+        if offset == move['offset']:
+            return
+        move['offset'] = offset
+        if self.edit_handles:
+            self.clear_edit_handles()  # shown again at the new place
+        item = self.gui.image_item
+        frame = self.data_handler.mask_overlays[move['index']]
+        frame.setPos(item.mapToScene(QtCore.QPointF(*offset)) - item.mapToScene(QtCore.QPointF(0, 0)))
+
+    def finish_mask_move(self, event):
+        """Release: move the mask (pixels and shape) by the dragged whole pixels; one undo step."""
+        move, self._mask_move = self._mask_move, None
+        if move is None:
+            return
+        index = move['index']
+        frame = self.data_handler.mask_overlays[index]
+        frame.setPos(0, 0)
+        dx, dy = move['offset']
+        if (dx, dy) != (0, 0):
+            info = self.data_handler.mask_info[index]
+            self.data_handler.masks_list[index] = _shifted_matrix(self.data_handler.masks_list[index], dx, dy)
+            info['coords'] = self._shifted_coords(info, dx, dy)
+            self.refresh_mask_outlines()
+            self.update_masks_list_widget_keep_selection(index)
+            self._push_masks_action(move['before'], self._masks_state(), "Move Mask")
+        if move['handles'] or self.mask_edit_mode:
+            self.show_edit_handles_for_selected()
 
     def lift_selected_or_imprint(self):
         """The lift button: lift the selected mask, or imprint it if it is lifted already."""
@@ -980,8 +1092,16 @@ class MaskTools:
                 self.lift_mask(index)
         self.update_lift_controls()
 
-    def lift_mask(self, index):
-        """Cut the masked pixels out into a movable overlay; their place in the image becomes transparent."""
+    def lift_selected_as_copy(self):
+        """The lift-as-copy button: lift a copy of the selected (not lifted) mask; the image stays as it is."""
+        index = self.editing_mask_index
+        if index >= 0 and not self.is_lifted(index):
+            self.lift_mask(index, copy=True)
+        self.update_lift_controls()
+
+    def lift_mask(self, index, copy=False):
+        """Cut the masked pixels out into a movable overlay; their place in the image becomes transparent.
+        copy: lift a copy of the pixels, the image keeps them (imprinting then paints the copy at its new place)."""
         if self.is_lifted(index) or self.data_handler.image_matrix is None:
             return
         info = self.data_handler.mask_info[index]
@@ -997,12 +1117,15 @@ class MaskTools:
         crop[inside] = image[y0:y1, x0:x1][inside]
         self._lift_counter = getattr(self, "_lift_counter", 0) + 1
         self._create_lift_items(index, crop, (int(x0), int(y0)), (0, 0), self._lift_counter, 0.0, inside)
-        before_image = image.copy()
-        hole = image.copy()
-        hole[mask == 1] = image_doc.TRANSPARENT  # the place is free as soon as the mask is lifted
-        self.data_handler.image_matrix = hole
-        image_action = self._image_action(before_image, self.data_handler.image_matrix.copy(), "Lift Mask")
-        self._push_mask_action(before, self._mask_snapshot([info]), image_action, "Lift Mask")
+        description = "Lift Mask as Copy" if copy else "Lift Mask"
+        image_action = None
+        if not copy:
+            before_image = image.copy()
+            hole = image.copy()
+            hole[mask == 1] = image_doc.TRANSPARENT  # the place is free as soon as the mask is lifted
+            self.data_handler.image_matrix = hole
+            image_action = self._image_action(before_image, self.data_handler.image_matrix.copy(), description)
+        self._push_mask_action(before, self._mask_snapshot([info]), image_action, description)
         self.update_lift_controls()
 
     def imprint_all_masks(self):
@@ -1075,6 +1198,18 @@ class MaskTools:
         button.setChecked(lifted)
         button.blockSignals(False)
         button.setEnabled(index >= 0)
+        copy_button = getattr(self, "lift_mask_copy_button", None)
+        if copy_button is not None:
+            copy_button.setEnabled(index >= 0 and not lifted)  # a lifted mask is a layer already
+        # a lifted mask is moved and turned, not reshaped: no editing (an active edit mode ends)
+        if lifted and self.mask_edit_mode:
+            self.mask_edit_mode = False
+            self.edit_mask_button.setChecked(False)
+            self.clear_edit_handles()
+            notify = getattr(self, "_notify_state", None)
+            if notify is not None:
+                notify()
+        self.edit_mask_button.setEnabled(not lifted)
         button.setToolTip("Imprint the lifted mask into the image" if lifted else
                           "Lift off the selected mask: cut it out as a layer you can drag; imprint puts it back")
         any_lifted = bool(self.lifted_indices())
@@ -1263,6 +1398,60 @@ class MaskTools:
         self.update_masks_list_widget_keep_selection(self.editing_mask_index)
         self.update_lift_controls()
 
+    # --- undo of adding / deleting / editing masks: the state of all masks ---
+    def _masks_state(self):
+        """All masks for undo: [(info, its fields, mask matrix, lift state or None)]. The info dicts are kept by
+        identity (the lift undo steps refer to them), their fields are copied."""
+        state = []
+        for info, mask in zip(self.data_handler.mask_info, self.data_handler.masks_list):
+            lift = info.get('lift')
+            lift_state = None if lift is None else {'crop': lift['crop'], 'origin': lift['origin'],
+                                                     'order': lift['order'], 'offset': self._lift_offset(lift),
+                                                     'rotation': lift['pixels'].rotation(), 'inside': lift['inside']}
+            fields = {k: (list(v) if isinstance(v, list) else v) for k, v in info.items() if k != 'lift'}
+            state.append((info, fields, mask.copy(), lift_state))
+        return state
+
+    def _restore_masks_state(self, state):
+        """Put all masks back to `state` (outlines, lifted layers, list); the selection is kept if it still fits."""
+        selected = self.editing_mask_index
+        self.clear_edit_handles()
+        for index in range(len(self.data_handler.mask_info)):
+            self._remove_lift_items(index)
+        for overlay in self.data_handler.mask_overlays:
+            if overlay.scene() is not None:
+                overlay.scene().removeItem(overlay)
+        self.data_handler.mask_overlays.clear()
+        self.data_handler.masks_list.clear()
+        self.data_handler.mask_info.clear()
+        image = self.data_handler.image_matrix
+        for info, fields, mask, _ in state:
+            info.clear()
+            info.update({k: (list(v) if isinstance(v, list) else v) for k, v in fields.items()})
+            self.data_handler.mask_info.append(info)
+            self.data_handler.masks_list.append(mask.copy() if image is None else _fit_matrix(mask, image.shape[:2]))
+            overlay = {'rectangle': QtWidgets.QGraphicsRectItem, 'ellipse': QtWidgets.QGraphicsEllipseItem,
+                       'polygon': QtWidgets.QGraphicsPolygonItem}[info['type']]()
+            self.gui.image_scene.addItem(overlay)
+            self.data_handler.mask_overlays.append(overlay)
+        for index, (_, _, _, lift_state) in enumerate(state):
+            if lift_state is not None:
+                self._create_lift_items(index, lift_state['crop'], lift_state['origin'], lift_state['offset'],
+                                        lift_state['order'], lift_state['rotation'], lift_state['inside'])
+        self.refresh_mask_outlines()
+        if 0 <= selected < len(state):
+            self.update_masks_list_widget_keep_selection(selected)
+            self.data_handler.active_mask_index = self.editing_mask_index = selected
+        else:
+            self.update_masks_list_widget()
+            self.masks_list_widget.clearSelection()
+            self.data_handler.active_mask_index = self.editing_mask_index = -1
+        self.update_lift_controls()
+
+    def _push_masks_action(self, before, after, description):
+        if self.undo_manager:
+            self.undo_manager.push_action(MaskListAction(self, before, after, description))
+
     def _image_action(self, before, after, description):
         controller = getattr(self.undo_manager, "image_controller", None) if self.undo_manager else None
         item = getattr(controller, "active_image_item", None)
@@ -1291,6 +1480,18 @@ def _fit_matrix(mask, shape):
     out = np.zeros(tuple(shape) + mask.shape[2:], mask.dtype)
     h, w = min(shape[0], mask.shape[0]), min(shape[1], mask.shape[1])
     out[:h, :w] = mask[:h, :w]
+    return out
+
+
+def _shifted_matrix(mask, dx, dy):
+    """The mask moved by (dx, dy) whole pixels; what leaves the image is cut off."""
+    out = np.zeros_like(mask)
+    h, w = mask.shape[:2]
+    dx, dy = int(dx), int(dy)
+    if abs(dx) >= w or abs(dy) >= h:
+        return out
+    out[max(0, dy):h + min(0, dy), max(0, dx):w + min(0, dx)] = mask[max(0, -dy):h - max(0, dy),
+                                                                     max(0, -dx):w - max(0, dx)]
     return out
 
 
@@ -1395,6 +1596,20 @@ class RotateHandle(QtWidgets.QGraphicsEllipseItem):
         if self._start_rotation is not None and self.lifted.rotation() != self._start_rotation:
             self.lifted.owner.lifted_mask_dropped(self.lifted, self.lifted.pos(), self._start_rotation)
         self._start_rotation = None
+
+
+class MaskListAction(Action):
+    """Undo / redo of adding, deleting and editing masks: the state of all masks before and after."""
+
+    def __init__(self, owner, before, after, description="Add Mask"):
+        super().__init__(description)
+        self.owner, self.before, self.after = owner, before, after
+
+    def undo(self):
+        self.owner._restore_masks_state(self.before)
+
+    def redo(self):
+        self.owner._restore_masks_state(self.after)
 
 
 class MaskLiftAction(Action):

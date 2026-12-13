@@ -43,6 +43,7 @@ class Parser:
         self.process_listWidget = gui.process_listWidget
         CustomUiElements.enable_rename(self.process_listWidget)  # right click -> Rename
         self.air_assist_combobox = gui.air_assist_combobox
+        self.enclosure_fan_spinbox = gui.enclosure_fan_spinbox  # % of the process block (default: machine profile)
         self.power_mode_combobox = gui.power_mode_combobox
 
         # Set default values for spinboxes and comboboxes
@@ -276,6 +277,8 @@ class Parser:
         kerf = getattr(self.gui, "contour_kerf_spinbox", None)
         if kerf is not None:  # the contour offset defaults to the kerf of the machine
             kerf.setValue(profile.kerf_width)
+        self.enclosure_fan_spinbox.setValue(int(profile.enclosure_fan_default))
+        self.enclosure_fan_spinbox.setEnabled(bool(profile.enclosure_fan))  # a machine without enclosure fan
         for combobox, options in ((self.laser_mode_combobox, profile.laser_modes),
                                   (self.power_mode_combobox, profile.power_modes),
                                   (self.air_assist_combobox, profile.air_assist)):
@@ -289,7 +292,8 @@ class Parser:
     def apply_db_parameters(self, param, palette):
         """Build NC Data settings of a database colour: its constant laser power and speed ("max" format, as in the
         automatic mode) and the post processing / laser / air assist / power mode of its profile (material type).
-        Options the active machine profile does not offer are left unchanged."""
+        Options the active machine profile does not offer are left unchanged. The enclosure fan of the material type
+        is taken over too."""
         for spinbox in (self.min_power_spinbox, self.max_power_spinbox):
             spinbox.setValue(int(round(float(param["laser_power"]))))
         for spinbox in (self.min_speed_spinbox, self.max_speed_spinbox):
@@ -304,6 +308,9 @@ class Parser:
                 combobox.setCurrentText(str(value))
             elif combobox.count():  # (no options at all: the machine has no such setting)
                 log.warning("%s '%s' of the colour profile is not available here", combobox.objectName(), value)
+        fan = getattr(palette, "enclosure_fan", None)
+        if fan is not None:
+            self.enclosure_fan_spinbox.setValue(int(fan))
 
     def add_process_block(self,iterations=1):
         '''Creates a process block from the active hatch data and puts it into the processListWidget'''
@@ -329,7 +336,8 @@ class Parser:
             speed_struc_num=self.gui.structnum_speed_spinbox.value())
         process_block = self.post_processor.process_block(ProcessBlock(
             hatch_data, iterations, post_processing, laser_mode, air_assist=air_assist, power_mode=power_mode,
-            offset=offset, machine=self.data_handler.machine_profile))
+            enclosure_fan=self.enclosure_fan_spinbox.value(), offset=offset,
+            machine=self.data_handler.machine_profile))
         list_item = QtWidgets.QListWidgetItem(f"{iterations}x {self.hatch_data.type}")
         list_item.setData(QtCore.Qt.ItemDataRole.UserRole, process_block)  # Store the process block in the item's data
         self.process_listWidget.addItem(list_item)

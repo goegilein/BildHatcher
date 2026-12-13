@@ -679,6 +679,17 @@ def mask_lift():
     return svg(dashed_rect(3, 3, 18, 18), arrow_up)
 
 
+def mask_lift_copy():
+    """Lift a copy of a mask: the lift icon (dashed mask, arrow up) with the usual copy sign at the bottom right
+    (two overlapping sheets): the pixels are lifted, the image keeps them."""
+    arrow_up = polygon([(10.5, 4), (15.5, 9.5), (12.6, 9.5), (12.6, 15), (8.4, 15), (8.4, 9.5), (5.5, 9.5)],
+                       BLUE, INK, 1.2)
+    sheets = [rect(11.6, 11.6, 12, 12, HALO, HALO, 1, 1.6),
+              rect(12.5, 12.5, 7.2, 7.2, PAPER, INK, 1.3, 1),
+              rect(15.8, 15.8, 7.2, 7.2, PAPER, INK, 1.3, 1)]
+    return svg(dashed_rect(2.5, 2.5, 16, 16), arrow_up, *sheets)
+
+
 def imprint_mask():
     """Stamp with a dashed square (a mask) at the bottom right: imprint a lifted mask."""
     return svg(stamp(-2.5), rect(13.5, 13, 9.5, 9.5, HALO, HALO, 3.0, 0.8),
@@ -937,6 +948,7 @@ ICONS = {
     "imprint-colors": imprint_colors,
     "imprint-overlays": imprint_overlays,
     "mask-lift": mask_lift,
+    "mask-lift-copy": mask_lift_copy,
     "delete-color-overlays": sweep_overlays,
     "pin": lambda: pin_icon(False),
     "pin-on": lambda: pin_icon(True),

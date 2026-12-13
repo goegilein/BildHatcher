@@ -3,7 +3,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets, sip
 import CustomUiElements
 from PyQt6.QtGui import QPainterPath, QPen, QBrush, QColor, QFont, QFontDatabase
 from PyQt6.QtWidgets import QGraphicsItem
-from UndoRedo import TGAddOverlayAction, TGDeleteOverlayAction, TGTransformOverlayAction, TGImprintOverlaysAction
+from UndoRedo import TGAddOverlayAction, TGAddOverlaysAction, TGDeleteOverlayAction, TGTransformOverlayAction, TGImprintOverlaysAction
 import icons
 import theme
 
@@ -491,6 +491,37 @@ class GeometryOverlay(OverlayItem):
         self.outline_color = QColor(*color) if not isinstance(color, QColor) else color
         self.outline_width = width
         self.update()
+
+
+def copy_overlay_properties(source, new):
+    """Copy look, rotation and place of an overlay onto a new one (text / geometry and cut overlays)."""
+    new.prepareGeometryChange()
+    new._rect = QtCore.QRectF(source._rect)
+    new.fill_color = QColor(source.fill_color)
+    new.outline_color = QColor(source.outline_color)
+    new.outline_width = source.outline_width
+    new.update_transform_origin()
+    new.setTransform(source.transform())
+    new.setRotation(source.rotation())
+    new.setPos(source.pos())
+    new.setZValue(source.zValue())
+    name = getattr(source, "list_name", None)
+    if name:
+        new.list_name = name if name.endswith(" copy") else f"{name} copy"
+    return new
+
+
+def clone_overlay(item):
+    """A copy of a text / geometry overlay (same text, font, colours, size, rotation and place), not in a scene."""
+    if isinstance(item, TextFieldOverlay):
+        new = TextFieldOverlay(QtCore.QRectF(item._rect), item.text)
+        new.font = QFont(item.font)
+        new.text_color = QColor(item.text_color)
+        new.text_outline_color = QColor(item.text_outline_color)
+        new.text_outline_width = item.text_outline_width
+    else:
+        new = GeometryOverlay(item.shape_type, QtCore.QRectF(item._rect))
+    return copy_overlay_properties(item, new)
 
 
 class OverlayStore:
@@ -1093,6 +1124,38 @@ class TextGeometryOverlayManager:
             self._sync_data_handler_lists()
             
             self._update_overlay_list()
+
+    def selected_overlays(self):
+        """The selected text / geometry overlays (on the canvas, else in the list), in list order."""
+        selected = set(self.gui.image_scene.selectedItems()) if hasattr(self.gui, "image_scene") else set()
+        items = [item for item in self.overlay_store.all_items() if item in selected]
+        if not items and self.tg_overlay_list_widget is not None:
+            chosen = [entry.data(QtCore.Qt.ItemDataRole.UserRole) for entry in self.tg_overlay_list_widget.selectedItems()]
+            items = [item for item in self.overlay_store.all_items() if item in chosen]
+        return items
+
+    def copy_selected(self):
+        """Ctrl+C: copies of the selected overlays as they are now (the clipboard keeps them unchanged)."""
+        return [clone_overlay(item) for item in self.selected_overlays()]
+
+    def paste(self, copies, dx, dy, clear_selection=True):
+        """Ctrl+V: put new copies of `copies` into the list, moved by (dx, dy) image pixels, and select them
+        (clear_selection: only the new copies are selected)."""
+        if not copies:
+            return []
+        new_items = [clone_overlay(item) for item in copies]
+        for item in new_items:
+            item.moveBy(dx, dy)
+        if clear_selection and hasattr(self.gui, "image_scene"):
+            self.gui.image_scene.clearSelection()
+        for item in new_items:
+            self.overlay_store.add_item(item)  # appended and selected
+        if self.undo_manager:
+            self.undo_manager.push_action(TGAddOverlaysAction(self, self.overlay_store, new_items, "Paste Overlay"))
+        self._sync_data_handler_lists()
+        self._update_overlay_list()
+        self._update_ui_from_selected()
+        return new_items
 
     def delete_all_overlays(self):
         """Remove all overlays in the project."""

@@ -151,7 +151,7 @@ def test_masks_lifted_and_moved_alternately(masked):
     assert not c.image_colorer.lifted_indices() and not c.gui.imprint_mask_button.isEnabled()
 
 
-def test_deleting_a_lifted_mask_imprints_it_first(masked):
+def test_deleting_a_lifted_mask_drops_its_pixels(masked):
     c = masked
     _draw_rect_mask(c, 10, 10, 19, 19)
     _lift(c, 0)
@@ -160,7 +160,7 @@ def test_deleting_a_lifted_mask_imprints_it_first(masked):
     c.image_colorer.delete_selected_mask()
     assert not c.data_handler.masks_list and not c.gui.imprint_mask_button.isEnabled()
     image = c.data_handler.image_matrix
-    assert tuple(image[27, 15][:3]) == RED and image[15, 15][3] == 0   # its pixels are not lost
+    assert tuple(image[27, 15][:3]) != RED and image[15, 15][3] == 0   # not imprinted, the hole stays
     assert not [i for i in c.gui.image_item.childItems() if type(i).__name__ == "LiftedMaskItem"]
 
 

@@ -368,6 +368,7 @@ def build(gui, c):
     c.tools = Tools.ToolController(gui, c.image_colorer)  # P9.10: hotkeys D F R P C T + indicator
     c.single_tool = Tools.SingleActiveTool(gui, c)  # one canvas tool at a time: a new one ends the old one
     c.delete_key = Tools.DeleteHotkey(gui, c)  # Del: delete the selected overlays / mask
+    c.copy_paste = Tools.CopyPasteHotkeys(gui, c)  # Ctrl+C / Ctrl+V: copy and paste the selected overlays
     c.polygon_backspace = Tools.PolygonBackspace(gui, c)  # Backspace: last polygon corner back
     c.tools.add_indicator(gui.toolBar, before=c.tool_slot)
     c.canvas_cursors = Tools.CanvasCursors(gui, c.image_colorer, c.event_handler)  # P11: tool cursors, pen outline

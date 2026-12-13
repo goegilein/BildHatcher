@@ -21,6 +21,8 @@ Fields:
   cylinder_laser_distance   mm the workpiece surface may move away from the focus when wrapping around a cylinder
   kerf_width                mm cut width of the laser: default of the contour offset (contours move half of it
                             away from the shapes); 0 = no offset
+  enclosure_fan_default     % enclosure fan of a new process block (manual export; the automation takes the fan
+                            of the material type in the database)
 """
 import json
 import logging
@@ -52,6 +54,7 @@ class MachineProfile:
     over_drive_fit: list = field(default_factory=lambda: [0.24484, 0.10634, 27.3937, 5.82549])
     cylinder_laser_distance: float = 17
     kerf_width: float = 0.0
+    enclosure_fan_default: int = 100
     path: Path = None
 
     @classmethod

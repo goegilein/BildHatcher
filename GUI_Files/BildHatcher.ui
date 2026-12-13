@@ -3882,7 +3882,43 @@ QPushButton[styleClass="SectionTab"]:checked {
                     </property>
                    </widget>
                   </item>
-                  <item row="1" column="0" colspan="5">
+                  <item row="0" column="5">
+                   <widget class="QPushButton" name="lift_mask_copy_button">
+                    <property name="icon">
+                     <iconset>
+                      <normaloff>icons/mask-lift-copy.svg</normaloff>
+                     </iconset>
+                    </property>
+                    <property name="iconSize">
+                     <size>
+                      <width>20</width>
+                      <height>20</height>
+                     </size>
+                    </property>
+                    <property name="toolTip">
+                     <string>Lift as copy: lift a copy of the selected mask as a layer you can drag; the image keeps its pixels</string>
+                    </property>
+                    <property name="text">
+                     <string/>
+                    </property>
+                    <property name="minimumSize">
+                     <size>
+                      <width>34</width>
+                      <height>30</height>
+                     </size>
+                    </property>
+                    <property name="maximumSize">
+                     <size>
+                      <width>34</width>
+                      <height>30</height>
+                     </size>
+                    </property>
+                    <property name="styleClass" stdset="0">
+                     <string>IconButton</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="0" colspan="6">
                    <widget class="QListWidget" name="masks_list_widget">
                     <property name="minimumSize">
                      <size>
@@ -6178,7 +6214,51 @@ QPushButton[styleClass="SectionTab"]:checked {
                     </property>
                    </widget>
                   </item>
-                  <item row="10" column="0" colspan="3">
+                  <item row="10" column="0">
+                   <widget class="QLabel" name="enclosure_fan_label">
+                    <property name="alignment">
+                     <set>Qt::AlignCenter</set>
+                    </property>
+                    <property name="text">
+                     <string>Fan</string>
+                    </property>
+                    <property name="toolTip">
+                     <string>Enclosure fan (%) of the process block; default from the machine profile</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="11" column="0">
+                   <widget class="QSpinBox" name="enclosure_fan_spinbox">
+                    <property name="alignment">
+                     <set>Qt::AlignCenter</set>
+                    </property>
+                    <property name="buttonSymbols">
+                     <enum>QAbstractSpinBox::UpDownArrows</enum>
+                    </property>
+                    <property name="suffix">
+                     <string> %</string>
+                    </property>
+                    <property name="minimum">
+                     <number>0</number>
+                    </property>
+                    <property name="maximum">
+                     <number>100</number>
+                    </property>
+                    <property name="value">
+                     <number>100</number>
+                    </property>
+                    <property name="toolTip">
+                     <string>Enclosure fan (%) of the process block; default from the machine profile</string>
+                    </property>
+                    <property name="maximumSize">
+                     <size>
+                      <width>72</width>
+                      <height>16777215</height>
+                     </size>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="12" column="0" colspan="3">
                    <widget class="QLabel" name="active_hatch_label">
                     <property name="text">
                      <string>Active: None</string>
@@ -6188,7 +6268,7 @@ QPushButton[styleClass="SectionTab"]:checked {
                     </property>
                    </widget>
                   </item>
-                  <item row="11" column="0" colspan="3">
+                  <item row="13" column="0" colspan="3">
                    <widget class="QListWidget" name="process_listWidget">
                     <property name="sizePolicy">
                      <sizepolicy hsizetype="Minimum" vsizetype="Minimum">
@@ -6222,7 +6302,7 @@ QPushButton[styleClass="SectionTab"]:checked {
                     </property>
                    </widget>
                   </item>
-                  <item row="12" column="0" colspan="3">
+                  <item row="14" column="0" colspan="3">
                    <layout class="QHBoxLayout" name="export_buttons_row">
                     <property name="spacing">
                      <number>6</number>

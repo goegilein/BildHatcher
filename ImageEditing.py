@@ -590,7 +590,7 @@ class ImageColorer(MaskTools, QtCore.QObject):
             elif self.mask_shape_mode == "polygon":
                 self.add_polygon_point(event)
         else:
-            self.select_mask_at(event)  # P12.5: no tool – a click on a mask selects it
+            self.start_mask_move(event)  # P12.5: no tool – a click on a mask selects it, dragging moves it
 
     
     def on_key_press(self, event):
@@ -610,6 +610,8 @@ class ImageColorer(MaskTools, QtCore.QObject):
         # Check if we're dragging an edit handle
         if self.dragging_handle is not None:
             self.drag_edit_handle(event)
+        elif self.is_moving_mask():
+            self.drag_mask_move(event)
         elif self.mask_drawing_on and self.mask_start_point_scene is not None:
             if self.mask_shape_mode == "rectangle":
                 self.update_mask_rect_preview(event)
@@ -622,6 +624,8 @@ class ImageColorer(MaskTools, QtCore.QObject):
     def on_mouse_left_release(self, event):
         if self.dragging_handle is not None:
             self.finish_drag_edit_handle(event)
+        elif self.is_moving_mask():
+            self.finish_mask_move(event)
         elif self.mask_drawing_on:
             if self.mask_shape_mode == "rectangle":
                 self.finish_mask_rect(event)
@@ -1212,6 +1216,7 @@ class ImageColorer(MaskTools, QtCore.QObject):
         
         # 1.-2. paint the overlays onto a copy of the current pixmap, then take them out of the scene
         overlay_items = list(self.data_handler.active_color_overlays)
+        parents = [item.parentItem() for item in overlay_items]  # before removeItem drops them (undo puts them back)
         result_pixmap = self._paint_pending_overlays(overlay_items)
         for item in overlay_items:
             if item.scene() is not None:
@@ -1235,7 +1240,8 @@ class ImageColorer(MaskTools, QtCore.QObject):
                 before_matrix, after_matrix, imprinted_items,
                 self.gui.image_scene, self.data_handler.active_color_overlays,
                 image_item=active_item,
-                description="Imprint Color Overlays"
+                description="Imprint Color Overlays",
+                parent_items=parents,
             )
             self.undo_manager.push_action(action)
 
@@ -1262,7 +1268,9 @@ class ImageColorer(MaskTools, QtCore.QObject):
     def _paint_pending_overlays(self, overlay_items):
         """A copy of the current image pixmap with `overlay_items` painted onto it in order (erasing items cut
         out); the items stay in the scene."""
-        result_pixmap = self.gui.image_item.pixmap().copy()
+        # always with alpha channel: erasing on a pixmap without alpha (Qt drops it for fully opaque images) gave black
+        image = self.gui.image_item.pixmap().toImage().convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+        result_pixmap = QPixmap.fromImage(image, QtCore.Qt.ImageConversionFlag.NoOpaqueDetection)
         painter = QPainter(result_pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         for item in overlay_items:

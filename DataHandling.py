@@ -127,7 +127,9 @@ class DataHandler:
             image_qt = QImage(image_array.data, width_px, height_px, width_px * 4, QImage.Format.Format_RGBA8888)
 
             # Display the image at native resolution (the canvas draws a checkerboard behind transparent pixels)
-            self.gui.image_item.setPixmap(QPixmap.fromImage(image_qt))
+            # NoOpaqueDetection: always keep the alpha channel. Without it Qt drops the alpha of an image without
+            # transparent pixels, and erasing (transparent colour, imprint) on that pixmap gave black.
+            self.gui.image_item.setPixmap(QPixmap.fromImage(image_qt, QtCore.Qt.ImageConversionFlag.NoOpaqueDetection))
             
             # Calculate display scale based on pixel_per_mm ratio
             # This determines how large pixels appear on the canvas

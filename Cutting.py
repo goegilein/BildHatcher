@@ -20,8 +20,8 @@ import theme
 from core import cut_shapes
 from core.toolpath import Layer, MOVE_BURN, MOVE_TRAVEL
 from HelperClasses import HatchCluster, HatchData
-from TextandGeometries import OverlayItem
-from UndoRedo import TGAddOverlayAction, TGDeleteOverlayAction, TGTransformOverlayAction
+from TextandGeometries import OverlayItem, copy_overlay_properties
+from UndoRedo import TGAddOverlayAction, TGAddOverlaysAction, TGDeleteOverlayAction, TGTransformOverlayAction
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +48,12 @@ class CutOverlay(OverlayItem):
 
     def overlay_manager(self):
         return self._manager
+
+    def clone(self):
+        """A copy (shape, size, rotation, place), not in a scene and not fixed: a copy is meant to be moved."""
+        w, h = self.size()
+        new = CutOverlay(self.shape_type, w, h, manager=self._manager, mirrored=self.mirrored)
+        return copy_overlay_properties(self, new)
 
     # --- geometry ---
     def size(self):
@@ -468,6 +474,28 @@ class CuttingManager(QtCore.QObject):
     # --- selection / list ---
     def selected_items(self):
         return [item for item in self.store.items if item.isSelected()]
+
+    def copy_selected(self):
+        """Ctrl+C: copies of the selected cut overlays as they are now."""
+        return [item.clone() for item in self.selected_items()]
+
+    def paste(self, copies, dx, dy, clear_selection=True):
+        """Ctrl+V: put new copies into the list, moved by (dx, dy) image pixels, and select them
+        (clear_selection: only the new copies are selected)."""
+        if not copies:
+            return []
+        new_items = [item.clone() for item in copies]
+        for item in new_items:
+            item.moveBy(dx, dy)
+        if clear_selection:
+            self.gui.image_scene.clearSelection()
+        for item in new_items:
+            self.store.add_item(item)  # appended and selected
+        if self.undo_manager:
+            self.undo_manager.push_action(TGAddOverlaysAction(self, self.store, new_items, "Paste Cut Overlay"))
+        self._update_overlay_list()
+        self._update_ui_from_selected()
+        return new_items
 
     def _sync_data_handler_lists(self):  # interface of the TG undo actions
         pass

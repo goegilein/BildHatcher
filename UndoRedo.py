@@ -25,8 +25,14 @@ def restore_image(image_controller, data_handler, image_item, matrix, pixel_per_
 
 
 def _action_bytes(action):
-    """Memory held by an undo action (its numpy image snapshots)."""
-    return sum(v.nbytes for v in vars(action).values() if isinstance(v, np.ndarray))
+    """Memory held by an undo action (its numpy image snapshots, also inside compound actions)."""
+    total = sum(v.nbytes for v in vars(action).values() if isinstance(v, np.ndarray))
+    for value in vars(action).values():
+        if isinstance(value, Action):
+            total += _action_bytes(value)
+        elif isinstance(value, list):
+            total += sum(_action_bytes(v) for v in value if isinstance(v, Action))
+    return total
 
 
 class Action:
@@ -40,6 +46,23 @@ class Action:
 
     def redo(self):
         raise NotImplementedError
+
+
+class CompoundAction(Action):
+    """Several actions that are one step for the user (e.g. deleting a lifted mask: imprint it, then delete it).
+    Undone in reverse order, redone in order."""
+
+    def __init__(self, actions, description="Action"):
+        super().__init__(description)
+        self.actions = list(actions)
+
+    def undo(self):
+        for action in reversed(self.actions):
+            action.undo()
+
+    def redo(self):
+        for action in self.actions:
+            action.redo()
 
 
 class ImageMatrixAction(Action):
@@ -127,7 +150,10 @@ class ImprintColorOverlaysAction(Action):
     def __init__(self, data_handler, gui, image_controller,
                  before_matrix, after_matrix, imprinted_items,
                  scene, active_color_overlays_list,
-                 image_item=None, description="Imprint Color Overlays"):
+                 image_item=None, description="Imprint Color Overlays", parent_items=None):
+        """parent_items: the parents of the overlays before they were imprinted. Pass them when the items were
+        taken out of the scene already: QGraphicsScene.removeItem drops the parent, and an overlay put back
+        without it lands in the scene unscaled (it showed up hugely enlarged after undoing an imprint)."""
         super().__init__(description)
         self.data_handler = data_handler
         self.gui = gui
@@ -135,7 +161,8 @@ class ImprintColorOverlaysAction(Action):
         self.before_matrix = before_matrix.copy()
         self.after_matrix = after_matrix.copy()
         self.imprinted_items = list(imprinted_items)
-        self.parent_items = [item.parentItem() for item in self.imprinted_items]
+        self.parent_items = list(parent_items) if parent_items is not None else \
+            [item.parentItem() for item in self.imprinted_items]
         self.scene = scene
         self.active_color_overlays_list = active_color_overlays_list
         self.image_item = image_item
@@ -210,6 +237,19 @@ class TGDeleteOverlayAction(Action):
         self.overlay_manager._sync_data_handler_lists()
         self.overlay_manager._update_overlay_list()
         self.overlay_manager._update_ui_from_selected()
+
+
+class TGAddOverlaysAction(TGDeleteOverlayAction):
+    """Adding several Text / Geometry / Cut overlays in one step (paste): the reverse of deleting them."""
+
+    def __init__(self, overlay_manager, overlay_store, items, description="Paste Overlay"):
+        super().__init__(overlay_manager, overlay_store, items, description)
+
+    def undo(self):
+        super().redo()
+
+    def redo(self):
+        super().undo()
 
 
 class TGTransformOverlayAction(Action):
@@ -292,6 +332,8 @@ class UndoRedoManager(QtCore.QObject):
         self.undo_stack = []
         self.redo_stack = []
         self.is_undoing_or_redoing = False
+        self._group = None        # actions collected by group(): one undo step
+        self._group_depth = 0
 
         self.menu_undo = None
         self.menu_redo = None
@@ -301,9 +343,29 @@ class UndoRedoManager(QtCore.QObject):
     def set_image_controller(self, image_controller):
         self.image_controller = image_controller
 
+    @contextmanager
+    def group(self, description):
+        """Everything pushed inside becomes one undo step (nested groups join the outer one)."""
+        if self._group_depth == 0:
+            self._group = []
+        self._group_depth += 1
+        try:
+            yield
+        finally:
+            self._group_depth -= 1
+            if self._group_depth == 0:
+                actions, self._group = self._group, None
+                if len(actions) == 1:
+                    self.push_action(actions[0])
+                elif actions:
+                    self.push_action(CompoundAction(actions, description))
+
     def push_action(self, action: Action):
         """Push a newly executed action onto the undo stack and clear the redo stack."""
         if self.is_undoing_or_redoing:
+            return
+        if self._group is not None:
+            self._group.append(action)
             return
 
         self.undo_stack.append(action)

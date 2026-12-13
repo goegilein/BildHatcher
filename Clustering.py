@@ -249,6 +249,29 @@ class ClusteringManager(QtCore.QObject):
         return sorted(self.gui.cluster_mask_list_widget.row(i)
                       for i in self.gui.cluster_mask_list_widget.selectedItems())
 
+    def copy_selected(self):
+        """Ctrl+C: copies of the selected hatch masks (dicts) as they are now."""
+        masks = self.masks()
+        return [dict(masks[row], points=list(masks[row]["points"])) for row in self.selected_rows()]
+
+    def paste(self, copies, dx, dy):
+        """Ctrl+V: append copies of the hatch masks moved by (dx, dy) image pixels and select them."""
+        if not copies or self.document() is None:
+            return []
+        moved = hatch_masks.map_points(copies, lambda x, y: (x + dx, y + dy))
+        for mask, source in zip(moved, copies):
+            name = source.get("name")
+            mask["name"] = (name if name.endswith(" copy") else f"{name} copy") if name else None
+        first = len(self.masks())
+        self._change(self.masks() + moved, "Paste Hatch Mask")
+        widget = self.gui.cluster_mask_list_widget
+        widget.clearSelection()
+        for row in range(first, widget.count()):
+            widget.item(row).setSelected(True)
+        if widget.count() > first:
+            widget.setCurrentRow(widget.count() - 1, QtCore.QItemSelectionModel.SelectionFlag.Select)
+        return moved
+
     def delete_selected(self):
         rows = set(self.selected_rows())
         if rows:

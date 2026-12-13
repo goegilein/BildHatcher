@@ -53,6 +53,7 @@ HATCHING_SETTINGS = {
     'speed_format': 'speed_format_combobox',
     'iterations': 'iterations_spinbox',
     'air_assist': 'air_assist_combobox',
+    'enclosure_fan': 'enclosure_fan_spinbox',  # after machine_profile: a saved value wins over the profile default
 }
 # P10: combobox options that were renamed (configs written before keep loading)
 RENAMED_OPTIONS = {"constant (max. Val.)": "max", "color-scaled": "scaled", "test_structure": "test"}

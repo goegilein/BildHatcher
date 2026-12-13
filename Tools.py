@@ -426,6 +426,79 @@ class DeleteHotkey:
         return None
 
 
+class CopyPasteHotkeys:
+    """Ctrl+C copies the selected overlays, Ctrl+V puts a copy of them into their list, selected and slightly
+    moved (every further paste of the same copy a step further). For every selectable overlay: text / geometry,
+    cutting overlays, colour masks (a lifted mask with its floating pixels) and hatch masks (Clustering).
+
+    What is copied follows Del: a focused mask list means its masks; else the overlays selected on the canvas;
+    else the selected hatch masks (Clustering shown) or the selected colour mask. The copy is taken when copying:
+    later changes of the original do not change it. Typing in a field keeps Ctrl+C / Ctrl+V for the text."""
+
+    STEP_FRACTION = 0.02  # paste offset: 2 % of the smaller image side ...
+    MIN_STEP_PX = 2       # ... at least 2 pixels
+
+    def __init__(self, gui, c):
+        self.gui, self.c = gui, c
+        self.clipboard = None  # (kind, data): kind "overlays" | "mask" | "hatch masks"
+        self.pastes = 0        # pastes of the current clipboard: the n-th copy lies n steps away
+        self.copy_shortcut = QtGui.QShortcut(QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.Copy), gui)
+        self.paste_shortcut = QtGui.QShortcut(QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.Paste), gui)
+        for shortcut, slot in ((self.copy_shortcut, self.copy), (self.paste_shortcut, self.paste)):
+            shortcut.setContext(QtCore.Qt.ShortcutContext.WindowShortcut)  # main window only, not in dialogs
+            shortcut.activated.connect(slot)
+
+    def copy(self):
+        """Returns what was copied: "overlays", "mask", "hatch masks" or None (then the clipboard is kept)."""
+        if typing_focus():
+            return None
+        c, gui = self.c, self.gui
+        focus = QtWidgets.QApplication.focusWidget()
+        found = None
+        if focus is gui.cluster_mask_list_widget:
+            found = ("hatch masks", c.clustering.copy_selected())
+        elif focus is gui.masks_list_widget:
+            found = ("mask", c.image_colorer.copy_selected_mask())
+        else:
+            overlays = {"text": c.overlay_manager.copy_selected(), "cut": c.cutting.copy_selected()}
+            if overlays["text"] or overlays["cut"]:
+                found = ("overlays", overlays)
+            elif c.clustering.section_visible() and c.clustering.selected_rows():
+                found = ("hatch masks", c.clustering.copy_selected())
+            else:
+                found = ("mask", c.image_colorer.copy_selected_mask())
+        if not found[1]:
+            return None
+        self.clipboard, self.pastes = found, 0
+        return found[0]
+
+    def step(self):
+        image = self.c.data_handler.image_matrix
+        side = min(image.shape[:2]) if image is not None else 0
+        return max(self.MIN_STEP_PX, int(round(self.STEP_FRACTION * side)))
+
+    def paste(self):
+        """Returns what was pasted (the kind) or None."""
+        if typing_focus() or self.clipboard is None:
+            return None
+        kind, data = self.clipboard
+        self.pastes += 1
+        d = self.step() * self.pastes
+        c = self.c
+        if kind == "overlays":
+            self.gui.image_scene.clearSelection()  # only the new copies are selected
+            pasted = c.overlay_manager.paste(data["text"], d, d, clear_selection=False) + \
+                c.cutting.paste(data["cut"], d, d, clear_selection=False)
+        elif kind == "mask":
+            pasted = c.image_colorer.paste_mask(data, d, d)
+        else:
+            pasted = c.clustering.paste(data, d, d)
+        if not pasted:
+            self.pastes -= 1
+            return None
+        return kind
+
+
 class PolygonBackspace:
     """Backspace while a polygon is drawn (colour mask or hatch mask): its last corner is taken back.
     Typing in a field keeps Backspace for the text."""
