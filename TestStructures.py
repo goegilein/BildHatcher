@@ -1,5 +1,5 @@
 import numpy as np
-from HelperClasses import HatchData, HatchCluster
+from HelperClasses import HatchData, HatchBlock
 from core import toolpath
 import logging
 
@@ -244,8 +244,8 @@ class Teststructures:
         self.set_handler_data(hatched_test_structure, "Test: Filled Squares")
 
     def set_handler_data(self, line_collections, type_name):
-        # B05: wrap into one HatchCluster like image hatching does; each test field is its own line collection
+        # B05: wrap into one HatchBlock like image hatching does; each test field is its own line collection
         layers = [toolpath.Layer((0, 0, 0), [toolpath.polyline(rows) for rows in collection]) for collection in line_collections]
-        cluster = HatchCluster(layers, None, ref_position=[0, 0, 0, 0], cluster_center_for_hatch=None, cylinder_radius=0)
-        self.hatch_data = HatchData([cluster], type_name)
+        block = HatchBlock(layers, None, ref_position=[0, 0, 0, 0], block_center=None, cylinder_radius=0)
+        self.hatch_data = HatchData([block], type_name)
         self.data_handler.hatch_data = self.hatch_data

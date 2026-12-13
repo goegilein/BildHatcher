@@ -1,44 +1,49 @@
 import numpy as np
 from typing import List
         
-class HatchCluster:
-    """One hatch cluster: `data` is a list of core.toolpath.Layer (one per colour)."""
-    def __init__(self, data: list, input_matrix: np.ndarray, ref_position: np.ndarray, cluster_center_for_hatch: np.ndarray, cylinder_radius: float, additional_code: str = ""):
+class HatchBlock:
+    """One part of a hatching, it becomes one process block (cylinder hatching cuts the image into blocks of the
+    block width, one turn of the rotary axis each; otherwise there is one): `data` is a list of core.toolpath.Layer (one per colour)."""
+    def __init__(self, data: list, input_matrix: np.ndarray, ref_position: np.ndarray, block_center: np.ndarray, cylinder_radius: float, additional_code: str = ""):
         self.data=data
         self.input_matrix = input_matrix
         self.ref_position=ref_position
-        self.cluster_center_for_hatch = cluster_center_for_hatch
+        self.block_center = block_center
         self.cylinder_radius = cylinder_radius
         self.additional_code=additional_code
 
-# class ClusterMetaData:
-#     def __init__(self, hatch_pattern: str = None, hatch_distance_mode: str = None, hatch_distance: list = None, hatch_angle: float = None, hatch_mode: str = None, hatch_precision: float = None, hatch_cylinder_radius: float = None):
-#         self.hatch_pattern = hatch_pattern
-#         self.hatch_distance_mode = hatch_distance_mode
-#         self.hatch_distance = hatch_distance
-#         self.hatch_angle = hatch_angle
-#         self.hatch_mode = hatch_mode
-#         self.hatch_precision = hatch_precision
-#         self.hatch_cylinder_radius = hatch_cylinder_radius
-
 class HatchData:
-    def __init__(self, hatch_clusters: List[HatchCluster], type: str, settings: dict = None):
-        self.hatch_clusters = hatch_clusters
+    def __init__(self, blocks: List[HatchBlock], type: str, settings: dict = None):
+        self.blocks = blocks
         self.type = type
         self.settings = settings or {}  # the hatch settings (image hatching), written to the job info
 
             
 class ProcessBlock:
-    def __init__(self, hatch_data:HatchData, iterations = 1, post_processing="None", laser_mode="constant",air_assist="off",enclosure_fan=100, power_mode="half" , offset = [0,0,0], machine=None):
-        self.hatch_data = hatch_data
+    """One file of an export: the toolpath of one hatch block plus the settings it is burnt with.
+    data: list of core.toolpath.Layer (machine coordinates relative to the J0 position, offset NOT included).
+    ref_position: the J0 position (x, y, z, r): x/y/z is the offset (mm), the machine adds it to the toolpath;
+    r is the turn of the rotary axis (degrees). The G-code export (no J0) adds x/y/z to the coordinates itself.
+    type / settings: the hatching it comes from (job info; all blocks of one hatching share the settings dict)."""
+    def __init__(self, data, ref_position=(0, 0, 0, 0), cylinder_radius=0, type="", settings=None,
+                 post_processing="None", laser_mode="constant", air_assist="off", enclosure_fan=100,
+                 power_mode="half", machine=None):
+        self.data = data
+        self.ref_position = [float(v) for v in ref_position]
+        self.cylinder_radius = cylinder_radius
+        self.type = type
+        self.settings = settings if settings is not None else {}
         self.machine = machine  # core.machine.MachineProfile
-        self.iterations = iterations
         self.post_processing = post_processing
         self.laser_mode = laser_mode
         self.air_assist = air_assist
         self.enclosure_fan = enclosure_fan
         self.power_mode = power_mode
-        self.offset = offset
+
+    @property
+    def offset(self):
+        """x, y, z of the J0 position (mm)."""
+        return self.ref_position[:3]
 
 class DBColorPalette:
     def __init__(self, color_palette, settings=None):

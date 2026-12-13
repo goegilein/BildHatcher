@@ -111,6 +111,12 @@ def group_by_cluster(passes, ids, center, ppm):
 def order_clusters(groups, start=None):
     """Hatch order of the clusters: nearest neighbour from `start` (mm, None: the first cluster as hatched), each
     cluster entered at its start or - reversed - at its end, whichever is nearer. Returns (polylines, end point)."""
+    ordered, position = order_cluster_sequences(groups, start)
+    return [line for sequence in ordered for line in sequence], position
+
+
+def order_cluster_sequences(groups, start=None):
+    """order_clusters, the clusters kept apart: ([polylines of one cluster, as hatched], end point)."""
     sequences = [lines for lines in groups.values() if lines]
     if not sequences:
         return [], start
@@ -129,7 +135,7 @@ def order_clusters(groups, start=None):
             i, reverse = (i_e, True) if d_end[i_e] < d_start[i_s] else (i_s, False)
         left[i] = False
         sequence = reverse_sequence(sequences[i]) if reverse else sequences[i]
-        out.extend(sequence)
+        out.append(sequence)
         position = sequence[-1][-1, :2]
     return out, position
 
@@ -139,18 +145,26 @@ def smart_order(passes, labels, targets, center, ppm, start=None):
     The nearest-neighbour order is a heuristic: the order with the shortest travel (from `start` on) of the cluster
     orders from `start` and from the natural first cluster and the plain hatch order is taken, so Smart Hatching
     never travels more than plain hatching for a colour."""
+    sequences, end = smart_order_sequences(passes, labels, targets, center, ppm, start)
+    return [line for sequence in sequences for line in sequence], end
+
+
+def smart_order_sequences(passes, labels, targets, center, ppm, start=None, chunks=None):
+    """smart_order, the parts hatched in one go kept apart: ([polylines], end point) - the clusters, or for the
+    plain hatch order `chunks` (the passes per hatch mask section, in pass order; default: the passes)."""
     ids = cluster_map(labels, targets)
     groups = group_by_cluster(passes, ids, center, ppm)
-    plain = [line for polylines in passes for line in polylines]
-    candidates = [order_clusters(groups, start)[0], order_clusters(groups, None)[0], plain]
+    plain = [list(chunk) for chunk in (chunks if chunks is not None else passes) if len(chunk)]
+    candidates = [order_cluster_sequences(groups, start)[0], order_cluster_sequences(groups, None)[0], plain]
 
-    def cost(lines):
+    def cost(sequences):
+        lines = [line for sequence in sequences for line in sequence]
         if not lines:
             return 0.0
         entry = 0.0 if start is None else float(np.hypot(*(np.asarray(lines[0])[0, :2] - np.asarray(start)[:2])))
         return entry + travel_length(lines)
     best = min(candidates, key=cost)
-    return best, (np.asarray(best[-1])[-1, :2] if best else start)
+    return best, (np.asarray(best[-1][-1])[-1, :2] if best else start)
 
 
 def travel_length(polylines):

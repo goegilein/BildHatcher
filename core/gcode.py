@@ -5,6 +5,7 @@ import datetime
 
 from HelperClasses import ProcessBlock
 from core.toolpath import MOVE_BURN, MOVE_RAPID
+from core.postprocess import PostProcessor
 import logging
 
 log = logging.getLogger(__name__)
@@ -37,13 +38,17 @@ def generate_gcode_footer(machine):
     return gcode_commands
 
 
-def generate_gcode(process_block:ProcessBlock=None, cluster_index=None):
+def generate_gcode(process_block: ProcessBlock = None, with_offset=False):
+    """The G-code of one process block. with_offset: add the block's offset (J0 x/y/z) to the coordinates - for the
+    G-code export, which has no J0 command (in the J-code the machine adds it)."""
     gcode_commands = []
     if process_block is None:
         log.error("Error: No ProcessBlock provided for G-code generation")
         return gcode_commands
 
-    hatch_cluster_data = process_block.hatch_data.hatch_clusters[cluster_index].data
+    layers = process_block.data
+    if with_offset:
+        layers = PostProcessor().offset_data(layers, process_block.offset)
     machine = process_block.machine
 
     gcode_commands.append("")
@@ -51,9 +56,11 @@ def generate_gcode(process_block:ProcessBlock=None, cluster_index=None):
 
     #process block header
     gcode_commands.append(f"; Post Processing: {process_block.post_processing} | Laser Mode: {process_block.laser_mode} | Air Assist: {process_block.air_assist} | Power Mode: {process_block.power_mode} | Enclosure Fan: {process_block.enclosure_fan}%")
-    gcode_commands.append(f"; Offset: X={process_block.offset[0]} Y={process_block.offset[1]} Z={process_block.offset[2]}")
-    gcode_commands.append(f"; Number of color clusters: {len(hatch_cluster_data)}")
-    gcode_commands.append(f"; Number of points: {sum(layer.point_count for layer in hatch_cluster_data)}")
+    ox, oy, oz = process_block.offset
+    gcode_commands.append(f"; Offset: X={ox:g} Y={oy:g} Z={oz:g}"
+                          + (" (included in the coordinates)" if with_offset else " (J0 position)"))
+    gcode_commands.append(f"; Number of layers: {len(layers)}")
+    gcode_commands.append(f"; Number of points: {sum(layer.point_count for layer in layers)}")
     gcode_commands.append("")
 
     #laser mode, power mode, enclosure fan, air assist
@@ -74,7 +81,7 @@ def generate_gcode(process_block:ProcessBlock=None, cluster_index=None):
     feedG0_prev=0
     prev_gcode_command=""
 
-    for layer in hatch_cluster_data:
+    for layer in layers:
         pwr_P = layer.power
         pwr_S = pwr_P/100*255 if pwr_P is not None else None #pwr_S is in 8bit format (0-255)
         for line in layer.polylines:
@@ -127,16 +134,17 @@ def generate_gcode(process_block:ProcessBlock=None, cluster_index=None):
                 z_prev=z
 
 
-        gcode_commands.append("")  # Add empty line between clusters    
+        gcode_commands.append("")  # empty line between layers
     gcode_commands.append("; End of Pattern")
     gcode_commands.append("")
     return(gcode_commands)
 
 
 def generate_txt_code(process_block):
+    """Plain point list of one process block (offset included: the txt export has no J0 position)."""
     txt_commands=[]
-    for hatch_cluster in process_block.hatch_data.hatch_clusters:  # B06: was process_block.data
-        for line in (p for layer in hatch_cluster.data for p in layer.polylines):
+    for layer in PostProcessor().offset_data(process_block.data, process_block.offset):
+        for line in layer.polylines:
             for x, y, z, move in line:
                 txt_commands.append(f"{x:.3f} {y:.3f} {z:.3f} {int(move != MOVE_BURN)}")
     return "\n".join(txt_commands)

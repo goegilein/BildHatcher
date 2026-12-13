@@ -1,10 +1,10 @@
 ; hatch type: Image: FixedMeander with ColorRanged Lines and CylEquidistX
-; cluster 0 ref_position [0.0, 0.0, 0.0, -42.971835]
+; block 0 ref_position [0.0, 0.0, 0.0, -42.971835]
 
 ===;start of new Processblock===
 ; Post Processing: None | Laser Mode: constant | Air Assist: off | Power Mode: half | Enclosure Fan: 100%
-; Offset: X=0.0 Y=0.0 Z=0.0
-; Number of color clusters: 2
+; Offset: X=0 Y=0 Z=0 (J0 position)
+; Number of layers: 2
 ; Number of points: 481
 
 M3 P0 ; set laser to constant Mode
@@ -499,12 +499,12 @@ G1 X-8.789 Z-2.035
 
 ; End of Pattern
 
-; cluster 1 ref_position [0.0, 0.0, 0.0, 42.971835]
+; block 1 ref_position [0.0, 0.0, 0.0, 42.971835]
 
 ===;start of new Processblock===
 ; Post Processing: None | Laser Mode: constant | Air Assist: off | Power Mode: half | Enclosure Fan: 100%
-; Offset: X=0.0 Y=0.0 Z=0.0
-; Number of color clusters: 1
+; Offset: X=0 Y=0 Z=0 (J0 position)
+; Number of layers: 1
 ; Number of points: 332
 
 M3 P0 ; set laser to constant Mode

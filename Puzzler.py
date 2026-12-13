@@ -17,7 +17,7 @@ import theme
 from Cutting import CUT_COLOR, _icon_button
 from core import cut_shapes, puzzle
 from core.toolpath import Layer, MOVE_BURN, MOVE_TRAVEL
-from HelperClasses import HatchCluster, HatchData
+from HelperClasses import HatchBlock, HatchData
 from UndoRedo import Action
 
 log = logging.getLogger(__name__)
@@ -266,10 +266,10 @@ class PuzzlerManager(QtCore.QObject):
             return None
         hatcher = self.hatcher
         hatcher.get_handler_data()
-        cluster = HatchCluster([Layer((0, 0, 0), self.toolpath_polylines())], hatcher.image_matrix,
-                               ref_position=[0, 0, 0, 0], cluster_center_for_hatch=hatcher.center_for_hatch,
+        block = HatchBlock([Layer((0, 0, 0), self.toolpath_polylines())], hatcher.image_matrix,
+                               ref_position=[0, 0, 0, 0], block_center=hatcher.center_for_hatch,
                                cylinder_radius=0)
-        hatcher.hatch_data = HatchData([cluster], f"Puzzle ({self.document().puzzle['mode']})")
+        hatcher.hatch_data = HatchData([block], f"Puzzle ({self.document().puzzle['mode']})")
         hatcher.set_handler_data()
         return hatcher.hatch_data
 

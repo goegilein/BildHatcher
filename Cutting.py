@@ -19,7 +19,7 @@ import icons
 import theme
 from core import cut_shapes
 from core.toolpath import Layer, MOVE_BURN, MOVE_TRAVEL
-from HelperClasses import HatchCluster, HatchData
+from HelperClasses import HatchBlock, HatchData
 from TextandGeometries import OverlayItem, copy_overlay_properties
 from UndoRedo import TGAddOverlayAction, TGAddOverlaysAction, TGDeleteOverlayAction, TGTransformOverlayAction
 
@@ -700,10 +700,10 @@ class CuttingManager(QtCore.QObject):
             return None
         hatcher = self.hatcher
         hatcher.get_handler_data()
-        cluster = HatchCluster([Layer((0, 0, 0), self.toolpath_polylines(items))], hatcher.image_matrix,
-                               ref_position=[0, 0, 0, 0], cluster_center_for_hatch=hatcher.center_for_hatch,
+        block = HatchBlock([Layer((0, 0, 0), self.toolpath_polylines(items))], hatcher.image_matrix,
+                               ref_position=[0, 0, 0, 0], block_center=hatcher.center_for_hatch,
                                cylinder_radius=0)
-        hatcher.hatch_data = HatchData([cluster], "Cutting")
+        hatcher.hatch_data = HatchData([block], "Cutting")
         hatcher.set_handler_data()
         return hatcher.hatch_data
 

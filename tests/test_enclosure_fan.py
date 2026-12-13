@@ -22,11 +22,11 @@ def test_the_field_sets_the_fan_of_the_process_block(app_components):
     load_image(c, make_test_image())
     run_hatching(c, pattern="FixedMeander", angle=0.0)
     gui.enclosure_fan_spinbox.setValue(35)
-    c.parser.add_process_block(1)
-    block = c.parser.process_listWidget.item(0).data(QtCore.Qt.ItemDataRole.UserRole)
+    c.parser.add_process_block()
+    block = c.parser.process_listWidget.item(0).data(QtCore.Qt.ItemDataRole.UserRole)[0]
     assert block.enclosure_fan == 35
     from core import gcode
-    assert any(line.startswith("M2000 W2 P35") for line in gcode.generate_gcode(block, 0))
+    assert any(line.startswith("M2000 W2 P35") for line in gcode.generate_gcode(block))
 
 
 def test_profile_switch_sets_its_default(app_components):

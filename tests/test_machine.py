@@ -14,7 +14,7 @@ OLD_HEADER_TAIL = [  # hard-coded header lines before 2.0
     "G1 F6000 ; set default feedrate for laser on moves",
     "",
 ]
-FOOTER = [  # only the laser off: every block / cluster sets its own modes, the machine cleans up at the end
+FOOTER = [  # only the laser off: every process block sets its own modes, the machine cleans up at the end
     "; Footer",
     "M5 ; Turn off laser",
     "; End of G-code",
@@ -32,7 +32,7 @@ def test_bundled_footers_switch_nothing_but_the_laser_off():
         assert machine.MachineProfile.load(path).footer == ["M5 ; Turn off laser"], path.name
 
 
-def test_every_cluster_file_sets_its_own_modes(app_components, tmp_path, monkeypatch):
+def test_every_process_block_file_sets_its_own_modes(app_components, tmp_path, monkeypatch):
     import dataclasses
     from PyQt6 import QtWidgets
     c = app_components
@@ -82,7 +82,7 @@ def test_second_profile_changes_commands_and_mode_options(app_components, tmp_pa
         assert "M2000" not in text and "\nM4\n" in text
         burns = [line for line in text.splitlines() if line.startswith("G1") and " S" in line]
         assert burns and all(" P" not in line for line in burns)  # GRBL power format: S only
-        block = c.parser.process_listWidget.item(0).data(QtCore.Qt.ItemDataRole.UserRole)
+        block = c.parser.process_listWidget.item(0).data(QtCore.Qt.ItemDataRole.UserRole)[0]
         assert block.machine.name == "Generic GRBL"
     finally:
         (machine.USER_DIR / "grbl.json").unlink()

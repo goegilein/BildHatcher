@@ -21,7 +21,7 @@ def test_b02_b03_automatic_hatching_runs_in_thread_and_returns(app_components):
                                          cyl_rad_mm=100, hatch_mode="Flat", stepsize_mm=0.1)
     assert ok is True
     assert c.data_handler.hatch_data.type == "Image: database profile"
-    assert c.data_handler.hatch_data.hatch_clusters[0].data
+    assert c.data_handler.hatch_data.blocks[0].data
 
 
 def test_b02_failed_automatic_hatching_does_not_hang(app_components, monkeypatch):
@@ -49,9 +49,9 @@ def test_b01_dxf_import_with_arc(app_components, tmp_path, monkeypatch):
     hatcher.contour_from_dxf()
     hatcher.contour_from_dxf()  # second import must replace, not append
 
-    clusters = app_components.data_handler.hatch_data.hatch_clusters
-    assert len(clusters) == 1
-    polylines = clusters[0].data[0].polylines
+    blocks = app_components.data_handler.hatch_data.blocks
+    assert len(blocks) == 1
+    polylines = blocks[0].data[0].polylines
     assert len(polylines) == 3
     import numpy as np
     arc = min((p for p in polylines if len(p) > 2), key=len)  # the 20 degree arc (the circle has more points)
@@ -150,7 +150,7 @@ def test_plotting_builds_one_line_item_per_visible_layer(app_components):
     load_image(c, make_test_image())
     result = run_hatching(c, pattern="FixedMeander", angle=45.0)
     c.hatch_line_plotter.plot_hatch_lines()
-    layers = [l for l in result.hatch_clusters[0].data if l.polylines]
+    layers = [l for l in result.blocks[0].data if l.polylines]
     items = c.hatch_line_plotter.plot_line_items
     assert len(items) == len(layers)
     expected_rows = sum(l.point_count + len(l.polylines) - 1 for l in layers)  # + NaN separators
@@ -164,7 +164,7 @@ def test_b28_image_center_maps_to_machine_origin(app_components):
     load_image(c, np.full((20, 20, 3), 255, np.uint8))  # 10 px/mm, default center = middle of the image
     c.data_handler.contours_list = [[[5, 5], [14, 5], [14, 14], [5, 14]]]  # square centred in the image
     c.image_hatcher.contour_from_image()
-    line = c.data_handler.hatch_data.hatch_clusters[0].data[0].polylines[0]
+    line = c.data_handler.hatch_data.blocks[0].data[0].polylines[0]
     assert sorted({round(v, 6) for v in line[:, 0]}) == [-0.45, 0.45]
     assert sorted({round(v, 6) for v in line[:, 1]}) == [-0.45, 0.45]  # was shifted by -0.1 (one pixel)
 

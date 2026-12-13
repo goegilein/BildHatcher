@@ -4,13 +4,19 @@ from PyQt6.QtWidgets import QFileDialog
 import numpy as np
 import datetime
 from pathlib import Path
-from HelperClasses import ProcessBlock, HatchData, HatchCluster
+from HelperClasses import HatchData
 from core import gcode, machine, job_info
-from core.postprocess import PostProcessor, apply_speed_and_power
+from core.postprocess import PostProcessor, apply_speed_and_power, make_process_blocks
 import copy
 import logging
 
 log = logging.getLogger(__name__)
+
+
+def _number(value):
+    """A J0 coordinate: up to 6 decimals, no trailing zeros (0.0 -> 0)."""
+    text = f"{float(value):.6f}".rstrip("0").rstrip(".")
+    return "0" if text in ("", "-0") else text
 
 
 # P10: speed / power formats: constant maximum, scaled by colour brightness, test structure steps
@@ -35,7 +41,6 @@ class Parser:
         self.offset_x_spinbox = gui.offset_x_spinbox
         self.offset_y_spinbox = gui.offset_y_spinbox
         self.offset_z_spinbox = gui.offset_z_spinbox
-        self.iterations_spinbox = gui.iterations_spinbox
         self.export_format_combobox = gui.export_format_combobox
         self.export_button = gui.export_button
         self.add_process_block_button = gui.add_process_block_button
@@ -68,20 +73,23 @@ class Parser:
         self.offset_x_spinbox.setValue(0)
         self.offset_y_spinbox.setValue(0)
         self.offset_z_spinbox.setValue(0)
-        self.iterations_spinbox.setValue(1)
 
         # Connect signals to methods
         self.export_button.clicked.connect(self.export_data)
-        self.add_process_block_button.clicked.connect(lambda: self.add_process_block(self.iterations_spinbox.value()))
+        self.add_process_block_button.clicked.connect(lambda: self.add_process_block())
         self.remove_process_block_button.clicked.connect(self.remove_selected_process_block)
 
-    def format_gcode_for_jcode(self, process_block, cluster_index):
+    def format_gcode_for_jcode(self, process_block):
         header = gcode.generate_gcode_header(process_block.machine)
         footer = gcode.generate_gcode_footer(process_block.machine)
-        full_gcode = header
-        full_gcode += gcode.generate_gcode(process_block, cluster_index)
-        full_gcode += footer
-        return "\n".join(full_gcode)
+        return "\n".join(header + gcode.generate_gcode(process_block) + footer)
+
+    def all_process_blocks(self):
+        """The process blocks of all entries of the list, in order (an entry holds the blocks of one hatching)."""
+        blocks = []
+        for index in range(self.process_listWidget.count()):
+            blocks.extend(self.process_listWidget.item(index).data(QtCore.Qt.ItemDataRole.UserRole))
+        return blocks
 
     def ask_export_path(self, caption, file_filter, extension):
         """Ask for the file name as usual; the export goes into a new folder of that name (without the extension):
@@ -112,146 +120,85 @@ class Parser:
             return None
         return str(folder / name)
 
-    def export_gcode_for_jcode(self, path, process_block:ProcessBlock, cluster_index):
-        # Open a save file dialog
-        savepath = path
-        if savepath:
-            with open(savepath, 'w') as file:
-                file.write(self.format_gcode_for_jcode(process_block, cluster_index))
-    
-    def save_jcode(self, block_list = None):
+    def save_jcode(self, block_list=None):
+        """J-code export: one .nc file per process block, each started by J0 (its offset and turn) and J1."""
         if block_list is None:
-            block_list = []
-            for block_idx in range(self.process_listWidget.count()):
-                list_item = self.process_listWidget.item(block_idx)  # Get the item at the given index
-                process_block = list_item.data(QtCore.Qt.ItemDataRole.UserRole)  # Retrieve the stored ProcessBlock object
-                block_list.append(process_block)
-            
+            block_list = self.all_process_blocks()
         if not block_list:
             QtWidgets.QMessageBox.critical(self.gui, "Error", "No Process Blocks available to save.")
             return
 
-        # always a folder of its own: the J-code and the G-code files of all clusters
+        # always a folder of its own: the J-code and the G-code files of all process blocks
         base_path = self.ask_export_path("Save J-code File", "J-code files (*.jcode);;All files (*.*)", ".jcode")
         if base_path is None:
             return
         savepath = base_path + '.jcode'
-        with open(savepath, 'w') as file:
-            file.write('; This file was created by BildHatcher\n')
-            current_datetime = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            file.write(f'; Created: {current_datetime}\n')
-
+        digits = max(2, len(str(len(block_list))))
+        lines = ['; This file was created by BildHatcher',
+                 f'; Created: {datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}']
         files = [savepath]
-        #first loop over all process blocks
-        for block_idx, process_block in enumerate(block_list):
-
-            #loop over all iterations
-            for block_iter in range(process_block.iterations):
-                #loop over all hatch clusters. write to jcode and create separate gcode files for every cluster
-                hatch_clusters = process_block.hatch_data.hatch_clusters
-                for cluster_index, hatch_cluster in enumerate(hatch_clusters):
-                    cluster_pos = hatch_cluster.ref_position
-                    cluster_filename = f'{base_path}_block-{block_idx+1}_cluster-{cluster_index+1}.nc'
-                    with open(savepath, 'a') as file:
-                        file.write(f"\nJ0 X{cluster_pos[0]} Y{cluster_pos[1]} Z{cluster_pos[2]} R{cluster_pos[3]}")
-                        # relative to the .jcode: all files of the export are in one folder, it can be moved as a whole
-                        file.write(f"\nJ1 {Path(cluster_filename).name}")
-                    
-                    if block_iter > 0:
-                        #in this case the gcode for this cluster was already created.
-                        continue
-
-                    #create gcode for every cluster here
-                    self.export_gcode_for_jcode(cluster_filename, process_block, cluster_index)
-                    files.append(cluster_filename)
+        for number, block in enumerate(block_list, start=1):
+            filename = f'{base_path}_block-{number:0{digits}d}.nc'
+            x, y, z, r = (_number(v) for v in block.ref_position)
+            lines.append(f"J0 X{x} Y{y} Z{z} R{r}")
+            # relative to the .jcode: all files of the export are in one folder, it can be moved as a whole
+            lines.append(f"J1 {Path(filename).name}")
+            with open(filename, 'w') as file:
+                file.write(self.format_gcode_for_jcode(block))
+            files.append(filename)
+        with open(savepath, 'w') as file:
+            file.write(lines[0] + "\n" + lines[1] + "\n" + "".join("\n" + line for line in lines[2:]))
         self.write_job_info(base_path + "_info.txt", block_list, ".jcode", files)
 
     def write_job_info(self, path, block_list, export_format, files):
-        """The info file next to every export: settings of all colours, clusters, scan area, estimated time."""
+        """The info file next to every export: settings of all colours, process blocks, scan area, estimated time."""
         try:
             job_info.write_job_info(path, block_list, export_format, [Path(f).name for f in files])
         except Exception:
             log.exception("Could not write the job info %s", path)
 
-    def save_gcode(self, block_list = None):
-
-        #frist get all blocks so we can make a sanity check
+    def save_gcode(self, block_list=None):
+        """G-code export: all process blocks in one file. There is no J0: the offsets are added to the coordinates,
+        a turn of the rotary axis is not possible (use .jcode)."""
         if block_list is None:
-            block_list = []
-            for block_idx in range(self.process_listWidget.count()):
-                list_item = self.process_listWidget.item(block_idx)  # Get the item at the given index
-                process_block = list_item.data(QtCore.Qt.ItemDataRole.UserRole)  # Retrieve the stored ProcessBlock object
-                block_list.append(process_block)
-        
+            block_list = self.all_process_blocks()
         if not block_list:
             QtWidgets.QMessageBox.critical(self.gui, "Error", "No Process Blocks available to save.")
             return
-
-        #santiy check if all clusters of all blocks use the wp as ref position
-        ref_position = [0,0,0,0]
-
-        for block_idx, process_block in enumerate(block_list):
-            for cluster_index, hatch_cluster in enumerate(process_block.hatch_data.hatch_clusters):
-                if not hatch_cluster.ref_position == ref_position:
-                    QtWidgets.QMessageBox.critical(self.gui, "Error", f"Cluster {cluster_index+1} of Process Block {block_idx+1} has a non-zero reference position. \nCannot save as single G-code file. Use .jcode instead.")
-                    return
+        for number, block in enumerate(block_list, start=1):
+            if block.ref_position[3] != 0:
+                QtWidgets.QMessageBox.critical(
+                    self.gui, "Error", f"Process Block {number} needs a turn of the rotary axis "
+                    f"({block.ref_position[3]:g}°).\nCannot save as single G-code file. Use .jcode instead.")
+                return
 
         # always a folder of its own (as the J-code export)
         base_path = self.ask_export_path("Save G-code File", "G-code files (*.gcode);;All files (*.*)", ".gcode")
         if base_path is None:
             return
         savepath = base_path + ".gcode"
-
-        #setup gcode
-        header = gcode.generate_gcode_header(block_list[0].machine)
-        footer = gcode.generate_gcode_footer(block_list[0].machine)
-        full_gcode = header 
-        #now loop over all process blocks and clusters and pack everything into a single gcode file
-        for block_idx, process_block in enumerate(block_list):
-        
-            #loop over all iterations
-            for block_iter in range(process_block.iterations):
-                #loop over all hatch clusters. write to jcode and create separate gcode files for every cluster
-                hatch_clusters = process_block.hatch_data.hatch_clusters
-                for cluster_index, hatch_cluster in enumerate(hatch_clusters):
-
-                    
-                    full_gcode += gcode.generate_gcode(process_block, cluster_index)
-        
-        full_gcode += footer
-        formated_gcode = "\n".join(full_gcode)
-
+        full_gcode = gcode.generate_gcode_header(block_list[0].machine)
+        for block in block_list:
+            full_gcode += gcode.generate_gcode(block, with_offset=True)
+        full_gcode += gcode.generate_gcode_footer(block_list[0].machine)
         with open(savepath, 'w') as file:
-            file.write(formated_gcode)
+            file.write("\n".join(full_gcode))
         self.write_job_info(base_path + "_info.txt", block_list, ".gcode", [savepath])
 
-    
-    def automatic_jcode(self, db_color_palette, offset = [0,0,0]):
-        post_processing = db_color_palette.post_processing
-        laser_mode = db_color_palette.laser_mode
-        enclosure_fan = db_color_palette.enclosure_fan
-        air_assist = db_color_palette.air_assist
-        power_mode = db_color_palette.power_mode
-
+    def automatic_jcode(self, db_color_palette, offset=(0, 0, 0)):
         self.get_handler_data()
-
         hatch_data = apply_speed_and_power(
             self.hatch_data, power_mode="db_based", speed_mode="db_based",
             db_color_palette=db_color_palette)
-        
-        process_block = self.post_processor.process_block(ProcessBlock(
-            hatch_data,
-            iterations=1,
-            post_processing=post_processing,
-            laser_mode=laser_mode,
-            air_assist=air_assist,
-            enclosure_fan=enclosure_fan,
-            power_mode=power_mode,
-            offset=offset,
+        blocks = make_process_blocks(
+            hatch_data, offset, self.post_processor,
+            post_processing=db_color_palette.post_processing,
+            laser_mode=db_color_palette.laser_mode,
+            air_assist=db_color_palette.air_assist,
+            enclosure_fan=db_color_palette.enclosure_fan,
+            power_mode=db_color_palette.power_mode,
             machine=self.data_handler.machine_profile)
-        )
-
-        self.save_jcode(block_list=[process_block])
+        self.save_jcode(block_list=blocks)
 
     def reload_machine_profiles(self):
         """(Re)read the profile files; keeps the current selection if it still exists."""
@@ -312,20 +259,10 @@ class Parser:
         if fan is not None:
             self.enclosure_fan_spinbox.setValue(int(fan))
 
-    def add_process_block(self,iterations=1):
-        '''Creates a process block from the active hatch data and puts it into the processListWidget'''
-        post_processing = self.post_processing_combobox.currentText()
-        laser_mode = self.laser_mode_combobox.currentText()
-        air_assist = self.air_assist_combobox.currentText()
-        power_mode = self.power_mode_combobox.currentText()
-        offset = [
-            self.offset_x_spinbox.value(),
-            self.offset_y_spinbox.value(),
-            self.offset_z_spinbox.value()
-        ]
-
+    def add_process_block(self):
+        """The process blocks of the active hatching (one per hatch block) as one entry of the process list."""
+        offset = [self.offset_x_spinbox.value(), self.offset_y_spinbox.value(), self.offset_z_spinbox.value()]
         self.get_handler_data()
-
         hatch_data = apply_speed_and_power(
             self.hatch_data,
             power_mode=self.power_format_combobox.currentText(),
@@ -334,14 +271,18 @@ class Parser:
             min_speed=self.min_speed_spinbox.value(), max_speed=self.max_speed_spinbox.value(),
             pwr_struc_num=self.gui.structnum_pwr_spinbox.value(),
             speed_struc_num=self.gui.structnum_speed_spinbox.value())
-        process_block = self.post_processor.process_block(ProcessBlock(
-            hatch_data, iterations, post_processing, laser_mode, air_assist=air_assist, power_mode=power_mode,
-            enclosure_fan=self.enclosure_fan_spinbox.value(), offset=offset,
-            machine=self.data_handler.machine_profile))
-        list_item = QtWidgets.QListWidgetItem(f"{iterations}x {self.hatch_data.type}")
-        list_item.setData(QtCore.Qt.ItemDataRole.UserRole, process_block)  # Store the process block in the item's data
+        blocks = make_process_blocks(
+            hatch_data, offset, self.post_processor,
+            post_processing=self.post_processing_combobox.currentText(),
+            laser_mode=self.laser_mode_combobox.currentText(),
+            air_assist=self.air_assist_combobox.currentText(),
+            enclosure_fan=self.enclosure_fan_spinbox.value(),
+            power_mode=self.power_mode_combobox.currentText(),
+            machine=self.data_handler.machine_profile)
+        name = self.hatch_data.type + (f" ({len(blocks)} Blocks)" if len(blocks) > 1 else "")
+        list_item = QtWidgets.QListWidgetItem(name)
+        list_item.setData(QtCore.Qt.ItemDataRole.UserRole, blocks)  # the process blocks of this entry
         self.process_listWidget.addItem(list_item)
-
 
     def remove_selected_process_block(self):
         '''Removes the selected process block from the QListWidget'''
@@ -356,29 +297,19 @@ class Parser:
         folder = QFileDialog.getExistingDirectory(caption="Select Folder")
         if not folder:
             return
-        
-        idx_code=[]
-        for index in range(self.process_listWidget.count()):
-            list_item = self.process_listWidget.item(index)  # Get the item at the given index
-            process_block = list_item.data(QtCore.Qt.ItemDataRole.UserRole)  # Retrieve the stored ProcessBlock object
-
-            block_path=folder + "/"+ 'temp' + f"_block-{index+1}.txt"
-            txt_commands=gcode.generate_txt_code(process_block)
-            with open(block_path, 'w') as file:
-                file.write(txt_commands)
-            
-            idx_code.append(f"0 0 0 " + "temp" + f"_block-{index+1}.txt"+ f" {index+1}")  # B06: same name as the file written above
-        #save the idx_code to file here
-        idx_path=folder + "/"+ "temp" + "_INDEX.txt"
-        idx_code="\n".join(idx_code)
-        with open(idx_path, 'w') as file:
-                file.write(idx_code)
-        blocks = [self.process_listWidget.item(i).data(QtCore.Qt.ItemDataRole.UserRole)
-                  for i in range(self.process_listWidget.count())]
-        files = [f"temp_block-{i + 1}.txt" for i in range(len(blocks))] + ["temp_INDEX.txt"]
+        blocks = self.all_process_blocks()
+        idx_code, files = [], []
+        for number, block in enumerate(blocks, start=1):
+            name = f"temp_block-{number}.txt"
+            with open(folder + "/" + name, 'w') as file:
+                file.write(gcode.generate_txt_code(block))
+            idx_code.append(f"0 0 0 {name} {number}")  # B06: same name as the file written above
+            files.append(name)
+        with open(folder + "/temp_INDEX.txt", 'w') as file:
+            file.write("\n".join(idx_code))
         if blocks:
-            self.write_job_info(folder + "/temp_info.txt", blocks, ".txt", files)
-    
+            self.write_job_info(folder + "/temp_info.txt", blocks, ".txt", files + ["temp_INDEX.txt"])
+
     def export_data(self):
         format = self.export_format_combobox.currentText()
         if format == ".jcode":

@@ -1,10 +1,10 @@
 ; hatch type: Image: FixedMeander with Fixed Lines
-; cluster 0 ref_position [0.0, 0.0, 0.0, 0.0]
+; block 0 ref_position [0.0, 0.0, 0.0, 0.0]
 
 ===;start of new Processblock===
 ; Post Processing: None | Laser Mode: constant | Air Assist: off | Power Mode: half | Enclosure Fan: 100%
-; Offset: X=0.0 Y=0.0 Z=0.0
-; Number of color clusters: 3
+; Offset: X=0 Y=0 Z=0 (J0 position)
+; Number of layers: 3
 ; Number of points: 88
 
 M3 P0 ; set laser to constant Mode

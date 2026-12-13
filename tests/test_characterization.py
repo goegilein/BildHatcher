@@ -97,13 +97,13 @@ def run_parser(c, post_processing="None", power_format="scaled", speed_format="m
 
     parser = c.parser
     parser.process_listWidget.clear()
-    parser.add_process_block(1)
-    block = parser.process_listWidget.item(0).data(QtCore.Qt.ItemDataRole.UserRole)
+    parser.add_process_block()
+    blocks = parser.process_listWidget.item(0).data(QtCore.Qt.ItemDataRole.UserRole)
 
     lines = [f"; hatch type: {c.data_handler.hatch_data.type}"]
-    for idx, cluster in enumerate(block.hatch_data.hatch_clusters):
-        lines.append(f"; cluster {idx} ref_position {[round(float(v), 6) for v in cluster.ref_position]}")
-        lines.extend(gcode.generate_gcode(block, idx))
+    for idx, block in enumerate(blocks):
+        lines.append(f"; block {idx} ref_position {[round(float(v), 6) for v in block.ref_position]}")
+        lines.extend(gcode.generate_gcode(block))
     return "\n".join(lines) + "\n"
 
 
@@ -160,7 +160,7 @@ def test_post_processing(app_components, name, hatch_kwargs, post):
 
 
 CYLINDRICAL = [
-    # 60 mm wide image on a 20 mm radius cylinder -> split into 2 clusters
+    # 60 mm wide image on a 20 mm radius cylinder -> split into 2 blocks (process blocks)
     ("cyl_equidist_x_meander", dict(pattern="FixedMeander", angle=0.0, hatch_mode="CylEquidistX", cyl_rad=20.0)),
     ("cyl_equidist_rad_meander", dict(pattern="FixedMeander", angle=60.0, hatch_mode="CylEquidistRad", cyl_rad=20.0)),
 ]
@@ -173,7 +173,7 @@ def test_cylindrical(app_components, name, hatch_kwargs):
     dh.machine_profile = dataclasses.replace(dh.machine_profile, cylinder_laser_distance=17)
     load_image(app_components, make_test_image(width_px=600, height_px=80))
     result = run_hatching(app_components, **hatch_kwargs)
-    assert len(result.hatch_clusters) == 2
+    assert len(result.blocks) == 2
     assert_golden(name, run_parser(app_components))
 
 

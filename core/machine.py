@@ -6,9 +6,9 @@ the user folder ~/Documents/BildHatcher/machine_profiles on first use; users add
 Fields:
   name                      shown in the UI
   header, footer            G-code lines at the start/end of a file; "{feedrate}" is replaced. The footer only stops
-                            the laser: every process block (and every cluster file) sets laser mode, power mode,
+                            the laser: every process block (one file each) sets laser mode, power mode,
                             enclosure fan and air assist itself, so nothing is switched off and on again between
-                            clusters; the machine does the final clean-up itself
+                            process blocks; the machine does the final clean-up itself
   laser_modes, power_modes, air_assist
                             option name -> G-code lines (the option names fill the UI drop-downs); power_modes may
                             be left out (or {}) if the laser has none: no G-code, the drop-down is disabled
@@ -23,6 +23,9 @@ Fields:
                             away from the shapes); 0 = no offset
   enclosure_fan_default     % enclosure fan of a new process block (manual export; the automation takes the fan
                             of the material type in the database)
+  approach_overshoot        mm backlash compensation of Over Drive: before the first line of every meander sweep the
+                            head goes this far back against the sweep direction, so every line is approached from
+                            the same side (more than the backlash of the axes)
 """
 import json
 import logging
@@ -55,6 +58,7 @@ class MachineProfile:
     cylinder_laser_distance: float = 17
     kerf_width: float = 0.0
     enclosure_fan_default: int = 100
+    approach_overshoot: float = 0.2
     path: Path = None
 
     @classmethod

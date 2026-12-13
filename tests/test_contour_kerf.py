@@ -66,7 +66,7 @@ def test_contour_toolpath_with_kerf(app_components):
     kerf = 0.4
     cut = _contour_toolpath(c, kerf)
     assert cut.settings == {"kerf (mm)": kerf}
-    (plain_layer,), (cut_layer,) = plain.hatch_clusters[0].data, cut.hatch_clusters[0].data
+    (plain_layer,), (cut_layer,) = plain.blocks[0].data, cut.blocks[0].data
     assert len(cut_layer.polylines) == 2
     for line in cut_layer.polylines:
         assert line[0, 3] == MOVE_TRAVEL and (line[1:, 3] == MOVE_BURN).all()

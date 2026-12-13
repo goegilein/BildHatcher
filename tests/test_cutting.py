@@ -129,7 +129,7 @@ def test_use_selected_as_hatch(cutting):
     circle.setSelected(True)
     hatch = m.use_selected_as_hatch()
     assert hatch.type == "Cutting" and cutting.data_handler.hatch_data is hatch
-    rect_path, circle_path = hatch.hatch_clusters[0].data[0].polylines
+    rect_path, circle_path = hatch.blocks[0].data[0].polylines
     assert rect_path[0, 3] == MOVE_TRAVEL and (rect_path[1:, 3] == MOVE_BURN).all()
     assert np.allclose(rect_path[0, :2], rect_path[-1, :2])  # closed
     assert sorted(map(tuple, np.round(rect_path[:-1, :2], 6))) == [(-1, 1), (-1, 3), (3, 1), (3, 3)]
@@ -140,7 +140,7 @@ def test_use_selected_as_hatch(cutting):
 def test_rotation_is_applied_to_the_toolpath(cutting):
     m = cutting.cutting
     m.add_overlay("line", (0, 0), 10, 0, rotation=90)  # canvas rotation 90° clockwise: horizontal -> vertical
-    [path] = m.use_selected_as_hatch().hatch_clusters[0].data[0].polylines
+    [path] = m.use_selected_as_hatch().blocks[0].data[0].polylines
     assert np.allclose(np.abs(path[:, 0]), 0, atol=1e-9) and sorted(np.round(path[:, 1], 6)) == [-5, 5]
 
 

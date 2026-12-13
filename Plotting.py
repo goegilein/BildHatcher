@@ -43,24 +43,24 @@ class HatchLinePlotter:
         self.view.setCameraPosition(elevation=90, azimuth=-90)
         self.plot_canvas.layout().addWidget(self.view)  # Add the GLViewWidget to the layout
 
-    def add_data_to_plot_items(self, hatch_data:HatchData):
-        #iterate over the hach cluster. apply the offset from ref_position
-        for hatch_cluster in hatch_data.hatch_clusters:
-            offset = np.array(hatch_cluster.ref_position[0:3])  # Extract the offset values (x, y, z)
-            offset[2]+= hatch_cluster.cylinder_radius  # Set z offset to cylinder radius
-            rot_angle = np.radians(hatch_cluster.ref_position[3])  # For Plotting only, revert back the rotation
+    def add_data_to_plot_items(self, parts):
+        """parts: hatch blocks or process blocks (data, ref_position = J0 offset and turn, cylinder_radius)."""
+        for block in parts:
+            offset = np.array(block.ref_position[0:3])  # Extract the offset values (x, y, z)
+            offset[2]+= block.cylinder_radius  # Set z offset to cylinder radius
+            rot_angle = np.radians(block.ref_position[3])  # For Plotting only, revert back the rotation
             rot_matrix_y = np.array([[np.cos(rot_angle), 0, np.sin(rot_angle)],
                                         [0, 1, 0],
                                         [-np.sin(rot_angle), 0, np.cos(rot_angle)]])
         # Iterate over each hatch line
-            for layer in hatch_cluster.data:
+            for layer in block.data:
                 if not layer.polylines:
                     continue
 
                 # one NaN row between polylines disconnects the line strip
                 separator = np.full((1, 4), np.nan)
                 rows = np.concatenate([part for line in layer.polylines for part in (line, separator)][:-1])
-                pos = ((rows[:, :3] + offset) @ rot_matrix_y.T - np.array([0, 0, hatch_cluster.cylinder_radius])).astype(np.float32)
+                pos = ((rows[:, :3] + offset) @ rot_matrix_y.T - np.array([0, 0, block.cylinder_radius])).astype(np.float32)
 
                 if self.color_mode_plotting_combobox.currentText() == "Black":
                     rgba = [0, 0, 0, 1.0]
@@ -90,16 +90,14 @@ class HatchLinePlotter:
         # First, make sure to get handler data
         self.get_handler_data()
 
-        if not self.hatch_data.hatch_clusters:
+        if not self.hatch_data.blocks:
             return
         
         # Clear the existing plot and the plot items
         self.view.clear()
         self.plot_line_items=[]
 
-        # for hatch_cluster in self.hatch_data.hatch_clusters:
-        #     self.add_data_to_plot_items(hatch_cluster.data)
-        self.add_data_to_plot_items(self.hatch_data)
+        self.add_data_to_plot_items(self.hatch_data.blocks)
         self.plot_data()
             
         
@@ -113,9 +111,8 @@ class HatchLinePlotter:
         self.view.clear()
         self.plot_line_items=[]
 
-        for list_item in selected_items:
-                process_block = list_item.data(QtCore.Qt.ItemDataRole.UserRole)  # Retrieve the stored ProcessBlock object
-                self.add_data_to_plot_items(process_block.hatch_data)
+        for list_item in selected_items:  # an entry holds the process blocks of one hatching
+            self.add_data_to_plot_items(list_item.data(QtCore.Qt.ItemDataRole.UserRole))
         self.plot_data()
 
     def add_coordinate_axes(self):

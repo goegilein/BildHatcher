@@ -24,9 +24,9 @@ def test_jcode_export_goes_into_its_own_folder(job, tmp_path, monkeypatch):
     folder = tmp_path / "job"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["job"]  # nothing next to the folder
     assert (folder / "job.jcode").is_file()
-    clusters = sorted(folder.glob("job_block-1_cluster-*.nc"))
-    assert clusters
-    assert f"\nJ1 {clusters[0].name}" in (folder / "job.jcode").read_text()  # relative: next to the J-code
+    blocks = sorted(folder.glob("job_block-*.nc"))
+    assert [p.name for p in blocks] == ["job_block-01.nc"]
+    assert f"\nJ1 {blocks[0].name}" in (folder / "job.jcode").read_text()  # relative: next to the J-code
 
 
 def test_gcode_export_goes_into_its_own_folder(job, tmp_path, monkeypatch):
