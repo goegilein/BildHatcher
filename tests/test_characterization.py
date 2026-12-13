@@ -1,7 +1,7 @@
 """
 Characterization ("golden master") tests for the hatching -> post-processing -> G-code pipeline.
 
-They pin down the output of the code as it was before the 2.0 revision (REVISION_PLAN.md, P0.6),
+They pin down the output of the code as it was before the 2.0 revision (docs/archive/REVISION_PLAN.md, P0.6),
 so ports and refactors can be checked for unintended behaviour changes.
 
 Regenerate golden files (only when an output change is intended and documented in the plan):

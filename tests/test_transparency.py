@@ -1,4 +1,4 @@
-"""Phase 3: transparency is the background (REVISION_PLAN.md section 2)."""
+"""Phase 3: transparency is the background (docs/archive/REVISION_PLAN.md section 2)."""
 import numpy as np
 from PIL import Image
 

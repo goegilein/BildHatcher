@@ -1,4 +1,4 @@
-"""Machine profiles: everything that is specific to a laser machine (REVISION_PLAN.md P5.1).
+"""Machine profiles: everything that is specific to a laser machine (docs/archive/REVISION_PLAN.md P5.1).
 
 A profile is a JSON file (see machine_profiles/snapmaker_artisan_455nm_40w.json). The bundled profiles are copied to
 the user folder ~/Documents/BildHatcher/machine_profiles on first use; users add or edit profiles there.

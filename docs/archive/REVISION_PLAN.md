@@ -1,5 +1,7 @@
 # BildHatcher – Code Revision 2.0
 
+> **Archived (2026-12-13).** Revision 2.0 is finished; this plan is kept for reference (bug IDs and phase numbers in code comments point here). Current documentation: `docs/README.md`, `docs/Data-Architecture.pptx`.
+
 Living plan for the major revision of the codebase. Work happens on branch **`code_rev_2.0`**.
 This file is the single source of truth for status – update it in the same commit as the work it describes.
 

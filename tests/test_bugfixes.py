@@ -1,4 +1,4 @@
-"""Regression tests for bugs fixed in Phase 1 (IDs refer to REVISION_PLAN.md)."""
+"""Regression tests for bugs fixed in Phase 1 (IDs refer to docs/archive/REVISION_PLAN.md)."""
 import ezdxf
 from PyQt6 import QtWidgets
 
