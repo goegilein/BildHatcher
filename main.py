@@ -5,7 +5,7 @@ import logging.handlers
 from pathlib import Path
 from types import SimpleNamespace
 from PyQt6 import QtWidgets, uic
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QPainter, QPen
 from PyQt6.QtWidgets import QGraphicsItem
 import ImageControlling
@@ -141,7 +141,7 @@ def create_components(gui):
     c.hatch_line_plotter = Plotting.HatchLinePlotter(c.data_handler, gui)
     c.test_structure = TestStructures.Teststructures(c.data_handler, gui)
     c.parser = Parsing.Parser(c.data_handler, gui)
-    c.settings = Settings.Settings(gui)
+    c.settings = Settings.Settings(gui, c.parser)
     c.automated_processor = AutomatedProcessing.AutomatedProcessor(c.data_handler, c.image_hatcher, c.parser, gui)
     return c
 
@@ -174,6 +174,7 @@ def main():
 
     components = create_components(gui)  # keep references alive for the app lifetime
     components.panel = MainLayout.build(gui, components)  # P8.6/P8.7, P9.3-P9.5: toolbar and settings panel
+    QTimer.singleShot(0, components.parser.choose_machine_profile)  # ask once the window is on screen
     sys.exit(app.exec())
 
 

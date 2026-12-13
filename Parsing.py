@@ -200,24 +200,60 @@ class Parser:
             machine=self.data_handler.machine_profile)
         self.save_jcode(block_list=blocks)
 
-    def reload_machine_profiles(self):
-        """(Re)read the profile files; keeps the current selection if it still exists."""
-        current = self.machine_profile_combobox.currentText() or self.data_handler.machine_profile.name
+    def reload_machine_profiles(self, select=None, apply=True):
+        """(Re)read the profile files; keeps the current selection if it still exists (or selects `select`).
+        apply=False: if the selection stays the same, its new state is used without resetting the defaults (kerf,
+        fan, modes) in the UI, e.g. after another profile was edited."""
+        active = self.data_handler.machine_profile.name
+        current = select or self.machine_profile_combobox.currentText() or active
         self.profiles = machine.load_profiles()
         if not self.profiles:  # no readable file at all: fall back to the bundled default
             self.profiles = {self.data_handler.machine_profile.name: self.data_handler.machine_profile}
-        self.machine_profile_combobox.blockSignals(True)
-        self.machine_profile_combobox.clear()
-        self.machine_profile_combobox.addItems(list(self.profiles))
-        self.machine_profile_combobox.blockSignals(False)
-        index = self.machine_profile_combobox.findText(current)
+        combobox = self.machine_profile_combobox
+        combobox.blockSignals(True)
+        combobox.clear()
+        combobox.addItems(list(self.profiles))
+        index = combobox.findText(current)
         if index < 0:  # the chosen profile is gone: the default machine, not just the first name
-            index = self.machine_profile_combobox.findText(machine.default_profile().name)
-        self.machine_profile_combobox.setCurrentIndex(max(index, 0))
-        self.set_machine_profile(self.machine_profile_combobox.currentText())
+            index = combobox.findText(machine.default_profile().name)
+        combobox.setCurrentIndex(max(index, 0))
+        combobox.blockSignals(False)
+        name = combobox.currentText()
+        if apply or name != active:
+            self.set_machine_profile(name)
+        else:
+            self.data_handler.machine_profile = self.profiles[name]
+
+    def choose_machine_profile(self):
+        """Startup question: which machine is used? Cancel keeps the preselected profile."""
+        names = [self.machine_profile_combobox.itemText(i) for i in range(self.machine_profile_combobox.count())]
+        if not names:
+            return
+        current = max(self.machine_profile_combobox.currentIndex(), 0)
+        name, ok = QtWidgets.QInputDialog.getItem(self.gui, "Machine Profile", "Which machine do you use?",
+                                                  names, current, False)
+        if ok and name:
+            self.machine_profile_combobox.setCurrentText(name)
+
+    def _reread_profile(self, name):
+        """The profile `name` read again from its file, so edits are used without a restart. On a read error the
+        last loaded state is kept (and the error is shown)."""
+        profile = self.profiles.get(name)
+        if profile is None or profile.path is None or not Path(profile.path).exists():
+            return profile
+        try:
+            fresh = machine.MachineProfile.load(profile.path)
+        except Exception as e:
+            log.error("Could not reload machine profile %s: %s", profile.path, e)
+            QtWidgets.QMessageBox.warning(self.gui, "Machine Profile",
+                                          f"Could not reload {profile.path}:\n{e}\n\nThe last loaded state is used.")
+            return profile
+        fresh.name = name  # the combobox entry stays valid even if the name in the file was edited
+        self.profiles[name] = fresh
+        return fresh
 
     def set_machine_profile(self, name):
-        profile = self.profiles.get(name)
+        profile = self._reread_profile(name)
         if profile is None:
             return
         self.data_handler.machine_profile = profile

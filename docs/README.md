@@ -85,7 +85,7 @@ Images are RGBA with a binary alpha: transparent pixels are background and never
 
 - `laser_database.db` – the parameter database (copied from the bundled one on first start)
 - `machine_profiles/` – machine profiles; add a machine by copying and editing a JSON file
-  (fields: see `core/machine.py`), then restart. *Settings → Open Machine Profiles Folder* opens it.
+  (fields: see `core/machine.py`). *Settings → Edit Machine Profiles* edits them (Save writes the file and reloads it).
 - `libraries/realesrgan/` – the AI upscaling engine, downloaded on first use
 - `preferences.json` – remembered UI state and the active colour profile
 - `bildhatcher.log` – log file

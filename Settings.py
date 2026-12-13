@@ -1,7 +1,7 @@
 import json
 import logging
-from PyQt6 import QtWidgets, QtGui, QtCore
-from core import machine
+from PyQt6 import QtWidgets, QtGui
+import MachineProfileEditor
 from PyQt6.QtWidgets import QFileDialog
 from Database.database_main import DatabaseNavigatorWidget,NavigatorMode
 import theme
@@ -61,7 +61,7 @@ ALL_SETTINGS = {**IMAGE_SETTINGS, **HATCHING_SETTINGS}
 
 
 class Settings:
-    def __init__(self, gui):
+    def __init__(self, gui, parser=None):
         self.gui = gui
 
         # Create File Menu
@@ -72,13 +72,16 @@ class Settings:
         self.actionSave_Config.triggered.connect(self.save_config)
         self.actionOpenColorDatabase = gui.actionOpenColorDatabase
         self.actionOpenColorDatabase.triggered.connect(self.open_color_database)
-        self.action_open_profiles = QtGui.QAction("Open Machine Profiles Folder", gui)
-        self.action_open_profiles.triggered.connect(
-            lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(machine.USER_DIR))))
+        self.parser = parser
+        self.action_edit_profiles = QtGui.QAction("Edit Machine Profiles", gui)
+        self.action_edit_profiles.triggered.connect(self.edit_machine_profiles)
         for menu in gui.menubar.findChildren(QtWidgets.QMenu):
             if self.actionOpenColorDatabase in menu.actions():
-                menu.addAction(self.action_open_profiles)
+                menu.addAction(self.action_edit_profiles)
                 break
+
+    def edit_machine_profiles(self):
+        MachineProfileEditor.MachineProfileEditor(self.gui, self.parser).exec()
 
     def load_config(self):
         file_path, _ = QFileDialog.getOpenFileName(self.gui, "Load Configuration", "", "JSON Files (*.json)")  # native

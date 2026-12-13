@@ -82,7 +82,7 @@ def test_kerf_default_comes_from_the_machine_profile(app_components):
     profiles = c.parser.profiles
     name = c.data_handler.machine_profile.name
     original = profiles[name]
-    profiles[name] = dataclasses.replace(original, kerf_width=0.12)
+    profiles[name] = dataclasses.replace(original, kerf_width=0.12, path=None)  # in memory only: not re-read
     try:
         c.parser.set_machine_profile(name)
         assert c.gui.contour_kerf_spinbox.value() == pytest.approx(0.12)

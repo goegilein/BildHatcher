@@ -90,6 +90,67 @@ def test_second_profile_changes_commands_and_mode_options(app_components, tmp_pa
     assert c.data_handler.machine_profile.name == "Snapmaker Artisan 455nm 40W"
 
 
+def test_switching_profiles_rereads_the_file(app_components):
+    c = app_components
+    path = machine.USER_DIR / "reload_test.json"
+    data = {"name": "Reload Test", "approach_overshoot": 0.2}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    combobox = c.gui.machine_profile_combobox
+    try:
+        c.parser.reload_machine_profiles()
+        combobox.setCurrentText("Reload Test")
+        assert c.data_handler.machine_profile.approach_overshoot == 0.2
+        combobox.setCurrentText("Snapmaker Artisan 455nm 40W")
+        path.write_text(json.dumps(dict(data, approach_overshoot=0.05)), encoding="utf-8")  # edited while running
+        combobox.setCurrentText("Reload Test")
+        assert c.data_handler.machine_profile.approach_overshoot == 0.05  # no restart needed
+    finally:
+        path.unlink()
+        c.parser.reload_machine_profiles()
+
+
+def test_broken_profile_file_keeps_the_last_state(app_components, monkeypatch):
+    from PyQt6 import QtWidgets
+    c = app_components
+    path = machine.USER_DIR / "reload_test.json"
+    path.write_text(json.dumps({"name": "Reload Test", "kerf_width": 0.1}), encoding="utf-8")
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a, **k: warnings.append(a))
+    combobox = c.gui.machine_profile_combobox
+    try:
+        c.parser.reload_machine_profiles()
+        combobox.setCurrentText("Reload Test")
+        combobox.setCurrentText("Snapmaker Artisan 455nm 40W")
+        path.write_text('{"name": "Reload Test", "kerf_width": 0.3', encoding="utf-8")  # missing brace
+        combobox.setCurrentText("Reload Test")
+        assert c.data_handler.machine_profile.kerf_width == 0.1
+        assert warnings
+    finally:
+        path.unlink()
+        c.parser.reload_machine_profiles()
+
+
+def test_startup_asks_for_the_machine_profile(app_components, monkeypatch):
+    from PyQt6 import QtWidgets
+    c = app_components
+    asked = []
+
+    def get_item(parent, title, label, items, current, editable):
+        asked.append((list(items), current))
+        return "Snapmaker Artisan 1064nm 2W", True
+
+    monkeypatch.setattr(QtWidgets.QInputDialog, "getItem", get_item)
+    try:
+        c.parser.choose_machine_profile()
+        assert "Snapmaker Artisan 1064nm 2W" in asked[0][0]
+        assert c.data_handler.machine_profile.name == "Snapmaker Artisan 1064nm 2W"
+        monkeypatch.setattr(QtWidgets.QInputDialog, "getItem", lambda *a: ("Snapmaker Artisan 455nm 40W", False))
+        c.parser.choose_machine_profile()  # cancel keeps the profile
+        assert c.data_handler.machine_profile.name == "Snapmaker Artisan 1064nm 2W"
+    finally:
+        c.gui.machine_profile_combobox.setCurrentText("Snapmaker Artisan 455nm 40W")
+
+
 def test_settings_store_machine_profile(app_components):
     import Settings
     saved = app_components.settings.collect_settings(Settings.HATCHING_SETTINGS)

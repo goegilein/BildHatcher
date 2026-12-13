@@ -33,11 +33,11 @@ def test_profile_switch_sets_its_default(app_components):
     c, gui = app_components, app_components.gui
     name = c.data_handler.machine_profile.name
     original = c.parser.profiles[name]
-    c.parser.profiles[name] = dataclasses.replace(original, enclosure_fan_default=40)
+    c.parser.profiles[name] = dataclasses.replace(original, enclosure_fan_default=40, path=None)  # in memory only: not re-read
     try:
         c.parser.set_machine_profile(name)
         assert gui.enclosure_fan_spinbox.value() == 40
-        c.parser.profiles[name] = dataclasses.replace(original, enclosure_fan=[])  # no fan: field off
+        c.parser.profiles[name] = dataclasses.replace(original, enclosure_fan=[], path=None)  # no fan: field off
         c.parser.set_machine_profile(name)
         assert not gui.enclosure_fan_spinbox.isEnabled()
     finally:
