@@ -96,9 +96,9 @@ def generate_gcode(process_block: ProcessBlock = None, with_offset=False):
                     # if not prev_gcode_command=="G0":
                     #     gcode_commands.append("M05")
                     gcode_command="G0"
-                    if x != x_prev: gcode_command += f" X{x:.3f}"
-                    if y != y_prev: gcode_command += f" Y{y:.3f}"
-                    if z != z_prev: gcode_command += f" Z{z:.3f}"
+                    if x != x_prev: gcode_command += f" X{x:.4f}"
+                    if y != y_prev: gcode_command += f" Y{y:.4f}"
+                    if z != z_prev: gcode_command += f" Z{z:.4f}"
                     if feed != feedG0_prev or prev_gcode_command=="G1": gcode_command += f" F{feed}"
                     #gcode_command += f" F{feed}"
 
@@ -115,9 +115,9 @@ def generate_gcode(process_block: ProcessBlock = None, with_offset=False):
                     #     gcode_commands.append(f"M03 P{pwr_P} S{pwr_S}")
 
                     gcode_command="G1"
-                    if x != x_prev: gcode_command += f" X{x:.3f}"
-                    if y != y_prev: gcode_command += f" Y{y:.3f}"
-                    if z != z_prev: gcode_command += f" Z{z:.3f}"
+                    if x != x_prev: gcode_command += f" X{x:.4f}"
+                    if y != y_prev: gcode_command += f" Y{y:.4f}"
+                    if z != z_prev: gcode_command += f" Z{z:.4f}"
                     if pwr_S != pwr_prev or prev_gcode_command=="G0": gcode_command += machine.burn_power.format(power=pwr_P, s=pwr_S)
                     if feed != feedG1_prev or prev_gcode_command=="G0": gcode_command += f" F{feed}"
                     #gcode_command += f" F{feed}"

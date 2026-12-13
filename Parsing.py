@@ -14,8 +14,9 @@ log = logging.getLogger(__name__)
 
 
 def _number(value):
-    """A J0 coordinate: up to 6 decimals, no trailing zeros (0.0 -> 0)."""
-    text = f"{float(value):.6f}".rstrip("0").rstrip(".")
+    """A J0 coordinate: up to 9 decimals, no trailing zeros (0.0 -> 0). 9 decimals keep a turn on whole rotary
+    ticks exact (e.g. 360 / 12288 = 0.029296875 deg), see docs/BILDHATCHER_SEAMS.md."""
+    text = f"{float(value):.9f}".rstrip("0").rstrip(".")
     return "0" if text in ("", "-0") else text
 
 

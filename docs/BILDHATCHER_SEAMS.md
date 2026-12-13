@@ -5,6 +5,10 @@ Status: 2026-12-13. Machine control ≥ P6.7 (REVISION_PLAN.md). Scope: hatch li
 (`J0 … R<angle>`). Flat jobs need nothing of this: there the per-block overshoot (0.1–1 mm, already in BildHatcher
 2.3) gave seams that are practically invisible.
 
+> **Outcome (2026-12-13): not implemented.** A test of measures 1 and 2 on the machine showed no real improvement;
+> the limit is the mechanics, not the job data. See [Test result](#test-result-2026-12-13) at the end. Only the
+> output precision was raised (J0 with 9, G-code X/Y/Z with 4 decimals).
+
 ## Why seams remain on a cylinder
 
 A seam is visible when the distance between the last line of one block and the first line of the next differs from
@@ -146,3 +150,52 @@ line shows is the value for `seam_bias_um`.
 
 Helps to check a job afterwards; the machine control does not need it:
 `rotary_step_ticks` (n), `x_step_offset` (m), `lines_per_step` (k), `seam_error_um` (e) per process block.
+
+## A simpler form of measures 1 and 2
+
+Worked out while planning the implementation; needs no `m` and no `k`:
+
+- The lines stay on the one global grid of the image (pitch `p` unchanged, any colours, any pattern).
+- Every block turns a whole number `n` of ticks: surface advance `A = r · n · τ_rad`.
+- The image advance per block `W` is the multiple of the X step (1/80 mm = 12.5 µm) nearest to `A`. With that, the
+  reference point of every block moves by whole X steps and Marlin rounds every line exactly as in one continuous
+  job; each block is only shifted by `e = A − W` (the same at every seam, it does not grow with the number of blocks).
+- Choose `n` near the wanted block width so that `|e|` is smallest (or nearest to a bias). r = 39 mm:
+  n = 42 → W = 0.8375 mm, e = +0.054 µm; r = 25 mm: n = 88 → W = 1.125 mm, e = −0.08 µm.
+- `W` does **not** have to be a multiple of `p`: a block simply holds 16 or 17 lines (0.8375 mm / 50 µm = 16.75).
+- Curvature: the argument needs X linear in the arc within a block; at r = 39 mm the deviation is 0.014 µm for
+  1 mm blocks and 1.7 µm for 5 mm blocks, far below one X step for the block widths in question.
+
+## Test result (2026-12-13)
+
+Jobs on the 39 mm cylinder, 50 µm FixedMeander at 90°, 25 mm high, Over Drive with 1 mm approach overshoot, written
+by a script (not by BildHatcher), in `01_Tests` of the 1064 nm projects:
+
+| Job | Blocks | Turn |
+|---|---|---|
+| `yellow_rect_39mmRad_tickBlocks` | 12 × W = 0.8375 mm, 16/17 lines | 42 ticks per block, R with 9 decimals (exact tick multiples), local X exact multiples of 12.5 µm (4 decimals) |
+| `yellow_rect_39mmRad_control` | 10 × 1 mm, 20 lines | middle of the block, R with 6 decimals (the BildHatcher logic until then), centred at 20° |
+
+Both were run with and without the machine control's correction of the measured rotary error (CorrRadErr).
+
+- Between the tick job and the control there was hardly any difference.
+- The correction made both a little better, not much.
+- Best overall: the **control with correction**.
+
+Conclusion: the rounding of the job data (ticks, X steps) is not what limits the seams. If it were, the tick job
+without correction would have been clearly better than the control. What the correction removes is the error the
+rotary axis really makes, so the remaining seams come from the mechanics (positioning accuracy and backlash of the
+rotary drive, runout of the part) rather than from the job data. The measures above were therefore **not**
+implemented in BildHatcher.
+
+Kept from it (no cost, no effect on existing jobs):
+
+- J0 coordinates are written with up to 9 decimals, so a turn on whole ticks stays exact (τ = 0.029296875°).
+- G-code X/Y/Z are written with 4 decimals (3 could not express 12.5 µm steps).
+
+Next steps, if the seams are worked on again, on the machine side:
+
+- Spread of the reached angle per block (`rotary_positions`, `delta_deg` in the run log) converted to the surface
+  (`r × Δ`): the size of the mechanical part.
+- Runout / eccentricity of the part over the circumference.
+- Approach of the rotary axis always from the same side and a short settling time after the turn.
