@@ -103,6 +103,8 @@ Creates `dist/BildHatcher_v<version>.exe` (PyInstaller, one file). The version c
 The code revision 2.0 is finished; its plan (status, bug list, decisions, change log up to 2.3) is archived in
 `docs/archive/REVISION_PLAN.md`. The architecture is drawn in `docs/Data-Architecture.pptx`.
 
-Terms: a *cluster* is a connected area of one colour (Smart Hatching, Clustering section). Hatching produces
+Terms: a *cluster* is a connected area of one colour (Smart Hatching, Clustering section). Smart Hatching only
+changes the order of the clusters, never the hatch direction: every cluster is entered at its start and works in the
+direction the pattern gives (otherwise the axes' backlash shows as seams and the approach overshoot is void). Hatching produces
 *hatch blocks* (cylinder hatching cuts the image into blocks of the block width); every hatch block becomes exactly
 one *process block* = one `.nc` file with its J0 position (offset, turn of the rotary axis).

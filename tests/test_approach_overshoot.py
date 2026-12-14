@@ -1,7 +1,7 @@
 """Backlash: the first line of every meander sweep is approached from behind (core.approach, Over Drive).
 
 Hatching marks the first line of every run of parallel lines hatched in one go (a meander pass, a Smart Hatching
-cluster - also one entered reversed) with its sweep normal; Over Drive adds a rapid move `approach_overshoot` mm back
+cluster) with its sweep normal (the markers work for either sweep direction); Over Drive adds a rapid move `approach_overshoot` mm back
 against that normal before the lead-in of the line."""
 import dataclasses
 
@@ -118,8 +118,9 @@ def test_patterns_without_a_sweep_direction_are_not_marked(app_components, patte
     assert all(layer.approach is None for layer in result.blocks[0].data)
 
 
-def test_smart_hatching_marks_every_cluster_also_reversed_ones(app_components):
-    # two areas above each other, vertical lines: the first ends at one side, the second is entered at its end there
+def test_smart_hatching_works_every_cluster_in_the_same_direction(app_components):
+    # two areas above each other, vertical lines: both are swept in the same direction (no cluster is reversed,
+    # whatever is nearer - a reversed sweep would make the axes' backlash show and void the overshoot)
     img = np.full((100, 80, 3), 255, np.uint8)
     cv2.rectangle(img, (10, 5), (69, 39), (220, 30, 30), thickness=-1)
     cv2.rectangle(img, (10, 60), (69, 94), (220, 30, 30), thickness=-1)
@@ -133,7 +134,7 @@ def test_smart_hatching_marks_every_cluster_also_reversed_ones(app_components):
     marked = _marked(layer)
     assert len(marked) == 2                                  # one sweep per rectangle
     (_, first), (_, second) = marked
-    assert abs(first[0]) == pytest.approx(1.0) and second == pytest.approx(tuple(-v for v in first))  # reversed
+    assert abs(first[0]) == pytest.approx(1.0) and second == pytest.approx(first)  # the same direction
     _assert_markers_point_along_their_sweep(layer)
 
 

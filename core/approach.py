@@ -10,7 +10,8 @@ post-processing then goes `approach_overshoot` (machine profile) back against n 
 approached in +n like all lines after it.
 
 A sweep is a run of parallel lines in a sequence hatched in one go: one meander pass, or one Smart Hatching cluster
-(entered at its start or - reversed - at its end; a cluster of CrossedMeander holds two runs, one per direction).
+(always entered at its start - Smart Hatching never reverses the hatch direction; a cluster of CrossedMeander holds
+two runs, one per direction).
 """
 import numpy as np
 

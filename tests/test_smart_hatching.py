@@ -64,10 +64,18 @@ def test_smart_order_keeps_every_line_and_shortens_travel():
     assert np.allclose(end, ordered[-1][-1, :2])
 
 
-def test_reversed_cluster_lines_are_the_same_lines():
-    line = np.array([[0, 0, 0, 0], [1, 0, 0, 1], [2, 1, 0, 1]], float)
-    [back] = smart_hatch.reverse_sequence([line])
-    assert np.allclose(back[:, :2], line[::-1, :2]) and list(back[:, 3]) == [0, 1, 1]
+def test_smart_order_never_reverses_a_line():
+    """The hatch direction is fixed (approach overshoot, no backlash seams): every ordered line is one of the
+    pattern's lines in its own direction, whatever order the clusters get."""
+    labels = np.full((200, 200), -1)
+    labels[5:40, 5:40] = 0
+    labels[160:195, 160:195] = 0
+    center = (99.5, 99.5)
+    lines = hatching.meander(labels, 0, center, 10, 45, 4, 1)
+    originals = {tuple(np.round(line[:, :2], 9).ravel()) for line in lines}
+    for start in (None, (0.0, 0.0), (9.0, 9.0), (-9.0, 9.0)):
+        ordered, _ = smart_hatch.smart_order([lines], labels, [0], center, 10, start)
+        assert all(tuple(np.round(line[:, :2], 9).ravel()) in originals for line in ordered)
 
 
 # --- in the app ---

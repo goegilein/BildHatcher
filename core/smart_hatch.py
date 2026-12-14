@@ -4,7 +4,9 @@ Plain hatching runs every hatch line over the whole image: two small spots of on
 hatched together, line by line, with a long travel move between them on every line. Smart Hatching keeps the hatch
 lines exactly as they are and only changes their order: every line piece belongs to one cluster (a connected area of
 the colour, 8-connected), the clusters are hatched one after the other, the next one is the cluster nearest to where
-the laser is (entered from its start or, reversed, from its end).
+the laser is. The hatch direction never changes: every cluster is entered at its start and its lines run exactly as
+the pattern made them (all clusters work in the same direction - a reversed cluster would make the axes' backlash
+show as seams and void the approach overshoot).
 
 Hatch masks (Clustering section) cut a colour into sections in addition: the pixels of a colour inside mask k form
 section k (the first mask wins where masks overlap), the rest section 0. The hatcher gives every section its own
@@ -17,7 +19,7 @@ Coordinates: `labels` / masks are in the hatcher's orientation (row 0 = bottom r
 import cv2
 import numpy as np
 
-from core.toolpath import MOVE_BURN, MOVE_TRAVEL, MOVE, X, Y
+from core.toolpath import X, Y
 
 SECTION_LABEL_BASE = 1 << 20  # labels of the mask sections of a colour: base + colour index * 1024 + section
 
@@ -81,17 +83,6 @@ def cluster_of(polyline, ids, center, ppm):
     return int(values[np.argmax(counts)])
 
 
-def reverse_sequence(polylines):
-    """The same lines walked backwards: last line first, every line from its end (travel to its new start)."""
-    out = []
-    for line in reversed(polylines):
-        line = np.asarray(line)[::-1].copy()
-        line[:, MOVE] = MOVE_BURN
-        line[0, MOVE] = MOVE_TRAVEL
-        out.append(line)
-    return out
-
-
 def group_by_cluster(passes, ids, center, ppm):
     """{cluster id: polylines in hatch order}. passes: lists of polylines (one per pattern pass, e.g. the two
     directions of CrossedMeander); a cluster gets the lines of every pass, pass after pass. Lines without a cluster
@@ -109,8 +100,8 @@ def group_by_cluster(passes, ids, center, ppm):
 
 
 def order_clusters(groups, start=None):
-    """Hatch order of the clusters: nearest neighbour from `start` (mm, None: the first cluster as hatched), each
-    cluster entered at its start or - reversed - at its end, whichever is nearer. Returns (polylines, end point)."""
+    """Hatch order of the clusters: nearest neighbour (by the start of a cluster) from `start` (mm, None: the first
+    cluster as hatched); every cluster is entered at its start, never reversed. Returns (polylines, end point)."""
     ordered, position = order_cluster_sequences(groups, start)
     return [line for sequence in ordered for line in sequence], position
 
@@ -121,20 +112,16 @@ def order_cluster_sequences(groups, start=None):
     if not sequences:
         return [], start
     starts = np.array([s[0][0, :2] for s in sequences])
-    ends = np.array([s[-1][-1, :2] for s in sequences])
     left = np.ones(len(sequences), dtype=bool)
     out = []
     position = None if start is None else np.asarray(start, dtype=float)[:2]
     for _ in range(len(sequences)):
         if position is None:
-            i, reverse = 0, False
-        else:
-            d_start = np.where(left, np.hypot(*(starts - position).T), np.inf)
-            d_end = np.where(left, np.hypot(*(ends - position).T), np.inf)
-            i_s, i_e = int(np.argmin(d_start)), int(np.argmin(d_end))
-            i, reverse = (i_e, True) if d_end[i_e] < d_start[i_s] else (i_s, False)
+            i = 0
+        else:  # the nearest start - the hatch direction stays as the pattern made it
+            i = int(np.argmin(np.where(left, np.hypot(*(starts - position).T), np.inf)))
         left[i] = False
-        sequence = reverse_sequence(sequences[i]) if reverse else sequences[i]
+        sequence = sequences[i]
         out.append(sequence)
         position = sequence[-1][-1, :2]
     return out, position
