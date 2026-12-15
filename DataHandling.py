@@ -18,6 +18,7 @@ class DataHandler:
         self.image_changed_callback_list = []  # called when another image document becomes active
         self.image_resized_callback_list = []  # List to hold callbacks for image resizing
         self.image_shape_changed_callback_list = []  # called when the pixel dimensions of image_matrix change
+        self.machine_profile_callback_list = []  # called after another machine profile (or a reloaded one) is set
 
         #values to handle
         self._hatch_data = HatchData(None, None)

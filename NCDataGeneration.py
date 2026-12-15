@@ -1,4 +1,4 @@
-from PyQt6 import QtWidgets
+from PyQt6 import QtWidgets, QtCore
 from PyQt6.QtWidgets import QFileDialog, QProgressDialog 
 from PyQt6.QtCore import QObject, QThread, QEventLoop, pyqtSignal
 import logging
@@ -149,6 +149,66 @@ def block_ranges(width_px, ppm, radius_mm, max_angle_deg, block_width_mm=0):
     return ranges
 
 
+def max_block_angle(radius_mm, laser_distance_mm):
+    """Cylinder hatching: the largest angle (degrees) a block may cover so that its surface stays within
+    laser_distance_mm of the focus."""
+    return np.degrees(np.arccos(np.clip((radius_mm - laser_distance_mm) / radius_mm, -1, 1)) * 2)  # B26: clip
+
+
+def expected_block_count(width_px, ppm, radius_mm, block_width_mm, laser_distance_mm):
+    """Number of blocks (process blocks) cylinder hatching cuts the image into, as calculate_blocks; None if the
+    image wraps more than once around the cylinder (or there is no image / radius)."""
+    if not width_px or not ppm or radius_mm <= 0:
+        return None
+    if width_px / ppm / (2 * np.pi * radius_mm) * 360 > 360:
+        return None
+    return len(block_ranges(width_px, ppm, radius_mm, max_block_angle(radius_mm, laser_distance_mm), block_width_mm))
+
+
+def make_block_count_field(gui, like, name):
+    """A read-only field with the expected number of blocks (see connect_block_count)."""
+    field = QtWidgets.QLineEdit(objectName=name)
+    field.setReadOnly(True)
+    field.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+    field.setToolTip("Cylinder hatching: number of blocks (process blocks, one file and one turn each) the image "
+                     "will be cut into, from the image width, cylinder radius, block width and the laser distance "
+                     "of the machine profile")
+    field.setMinimumSize(like.minimumSize())
+    field.setMaximumSize(like.maximumSize())
+    field.setSizePolicy(like.sizePolicy())
+    field.setAlignment(like.alignment())
+    setattr(gui, name, field)
+    return field
+
+
+def connect_block_count(field, data_handler, mode_combobox, radius_spinbox, width_spinbox, suffix=""):
+    """Keep `field` at the expected block count: updated when the hatch mode, radius, block width, the image or the
+    machine profile changes. suffix: after the number (no label beside the field). Returns the refresh function."""
+    def refresh(*_):
+        cylinder = mode_combobox.currentText() != "Flat"
+        field.setEnabled(cylinder)
+        image = data_handler.image_matrix
+        if not cylinder:
+            text = "1" + suffix
+        elif image is None:
+            text = "-"
+        else:
+            count = expected_block_count(image.shape[1], data_handler.pixel_per_mm, radius_spinbox.value(),
+                                         width_spinbox.value(),
+                                         data_handler.machine_profile.cylinder_laser_distance)
+            text = "> 360°" if count is None else f"{count}{suffix}"
+        field.setText(text)
+
+    mode_combobox.currentTextChanged.connect(refresh)
+    radius_spinbox.valueChanged.connect(refresh)
+    width_spinbox.valueChanged.connect(refresh)
+    for callbacks in (data_handler.image_changed_callback_list, data_handler.image_resized_callback_list,
+                      data_handler.image_shape_changed_callback_list, data_handler.machine_profile_callback_list):
+        callbacks.append(refresh)
+    refresh()
+    return refresh
+
+
 MEANDER_PATTERNS = ("FixedMeander", "RandomMeander", "CrossedMeander")
 
 
@@ -243,6 +303,12 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
                                                                     "cyl_block_width_spinbox")
         grid.addWidget(gui.cyl_block_width_label, 4, 2)
         grid.addWidget(self.cyl_block_width_spinbox, 5, 2)
+        # the expected number of blocks, beside the precision (below the block width)
+        self.cyl_block_count_field = make_block_count_field(gui, self.cyl_rad_spinbox, "cyl_block_count_field")
+        grid.addWidget(self.cyl_block_count_field, 6, 2)
+        self.refresh_block_count = connect_block_count(self.cyl_block_count_field, data_handler,
+                                                       self.hatch_mode_combobox, self.cyl_rad_spinbox,
+                                                       self.cyl_block_width_spinbox, suffix=" Bl.")
 
         # Smart Hatching (one tick box here, an independent one in the Automation section)
         self.smart_hatching_checkbox = add_smart_hatching_checkbox(
@@ -297,7 +363,7 @@ class Hatcher(QObject):  # QObject so worker signals are delivered on the GUI th
             radius_mm = workpiece_radius
             
             #calculate the maximum angle allowed to maintain laser distance
-            max_angle_allowed = np.acos(np.clip((radius_mm - z_dist)/radius_mm, -1, 1)) * 2 * (180/np.pi)  # in degrees; B26: clip for radius < z_dist
+            max_angle_allowed = max_block_angle(radius_mm, z_dist)
 
             #calculate the angle that the image would cover on the cylinder
             max_angle_image=image_with_mm/(2*np.pi*radius_mm)*360

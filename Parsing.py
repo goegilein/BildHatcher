@@ -224,6 +224,11 @@ class Parser:
             self.set_machine_profile(name)
         else:
             self.data_handler.machine_profile = self.profiles[name]
+            self._machine_profile_changed()
+
+    def _machine_profile_changed(self):
+        for callback in self.data_handler.machine_profile_callback_list:  # e.g. the expected block count
+            callback()
 
     def choose_machine_profile(self):
         """Startup question: which machine is used? Cancel keeps the preselected profile."""
@@ -272,6 +277,7 @@ class Parser:
             combobox.setEnabled(bool(options))  # e.g. a laser without power modes
             if combobox.findText(current) >= 0:
                 combobox.setCurrentText(current)
+        self._machine_profile_changed()
 
     def apply_db_parameters(self, param, palette):
         """Build NC Data settings of a database colour: its constant laser power and speed ("max" format, as in the

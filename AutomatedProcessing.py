@@ -24,10 +24,10 @@ class AutomatedProcessor:
         self.automatic_hatch_mode_comboBox.addItems(["Flat", "CylEquidistX", "CylEquidistRad"])
         self.automatic_cyl_rad_spinBox = gui.automatic_cyl_rad_spinBox
         # cylinder hatching: block width, a row below the cylinder radius (the buttons move one row down)
-        from NCDataGeneration import make_block_width_spinbox, _move
+        from NCDataGeneration import make_block_width_spinbox, make_block_count_field, connect_block_count, _move
         grid = gui.jcode_grid
-        _move(grid, gui.load_material_profile_button, 4, 0)
-        _move(grid, gui.automatic_gcode_file_button, 4, 1)
+        _move(grid, gui.load_material_profile_button, 5, 0)
+        _move(grid, gui.automatic_gcode_file_button, 5, 1)
         label = QtWidgets.QLabel("Bl. width", objectName="automatic_cyl_block_width_label")
         label.setToolTip("Cylinder hatching: block width (mm)")
         self.automatic_cyl_block_width_spinbox = make_block_width_spinbox(
@@ -37,6 +37,16 @@ class AutomatedProcessor:
         self.automatic_hatch_mode_comboBox.currentTextChanged.connect(
             lambda text: self.automatic_cyl_block_width_spinbox.setEnabled(text != "Flat"))
         self.automatic_cyl_block_width_spinbox.setEnabled(self.automatic_hatch_mode_comboBox.currentText() != "Flat")
+        # the expected number of blocks, below the block width
+        count_label = QtWidgets.QLabel("Blocks", objectName="automatic_cyl_block_count_label")
+        self.automatic_cyl_block_count_field = make_block_count_field(
+            gui, self.automatic_cyl_rad_spinBox, "automatic_cyl_block_count_field")
+        count_label.setToolTip(self.automatic_cyl_block_count_field.toolTip())
+        grid.addWidget(count_label, 4, 0)
+        grid.addWidget(self.automatic_cyl_block_count_field, 4, 1)
+        self.refresh_block_count = connect_block_count(
+            self.automatic_cyl_block_count_field, data_handler, self.automatic_hatch_mode_comboBox,
+            self.automatic_cyl_rad_spinBox, self.automatic_cyl_block_width_spinbox)
         # Smart Hatching of the automatic mode: independent of the tick box in the Hatch section
         from NCDataGeneration import add_smart_hatching_checkbox
         self.smart_hatching_checkbox = add_smart_hatching_checkbox(
