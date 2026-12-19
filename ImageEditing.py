@@ -335,6 +335,50 @@ from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                              QLabel, QSlider)
 from PyQt6.QtCore import Qt, QPointF
 
+class LimitColorPicker(QWidget):
+    """The extra colour of a tool (Draw: "Only on" / "All but", Fill: "To Color"): where to take it from, and a
+    swatch of the chosen one. Draw and Fill each have their own, so each remembers its colour."""
+
+    def __init__(self, colorer, parent):
+        super().__init__(parent)
+        self.colorer = colorer
+        self.source = QtWidgets.QComboBox()
+        self.source.addItems(["Choose source...", "Color Palette", "Image", "Database"])
+        self.source.textActivated.connect(self.choose)  # (also when the shown source is chosen again)
+        self.swatch = QtWidgets.QLabel()
+        self.swatch.setFixedSize(48, 24)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QLabel("Color"))
+        row.addWidget(self.source, 1)
+        row.addWidget(self.swatch)
+        self.set_color([0, 0, 0, 255])
+
+    def set_color(self, rgba):
+        self.color = [int(v) for v in rgba]
+        if self.color[3] == 0:  # transparent: checkerboard
+            self.swatch.setStyleSheet("border: 1px solid #444;")
+            self.swatch.setPixmap(QPixmap.fromImage(ImageColorer._checker_qimage(24, 48)))
+        else:
+            self.swatch.clear()
+            self.swatch.setStyleSheet("background-color: rgb({}, {}, {}); border: 1px solid #444;".format(*self.color))
+
+    def choose(self, source):
+        self.colorer.end_limit_color_pick()
+        if source == "Image":
+            self.source.setCurrentText(source)  # shown while waiting for the click
+            self.colorer.start_limit_color_pick(self)
+            return
+        color = None
+        if source == "Color Palette":
+            color = self.colorer.select_color_from_palette()
+        elif source == "Database":
+            color = self.colorer.select_color_from_db()
+        if color is not None:
+            self.set_color(list(color[:3]) + [255])
+        self.source.setCurrentIndex(0)
+
+
 class ImageColorer(MaskTools, QtCore.QObject):
     
     def __init__(self, data_handler, event_handler, gui):
@@ -344,6 +388,7 @@ class ImageColorer(MaskTools, QtCore.QObject):
         self.gui = gui
         self.undo_manager = getattr(data_handler, "undo_manager", None)
         self.active_color = [255, 255, 255, 255]  # RGBA, alpha 0 = transparent (erases)
+        self.limit_color_target = None  # the LimitColorPicker waiting for a click into the image
         self.state_callbacks = []  # P9.10: called after the active tool or colour changed (toolbar indicator)
 
         #Flags and variables for contouring
@@ -383,25 +428,37 @@ class ImageColorer(MaskTools, QtCore.QObject):
         self.pen_width_spinbox.setValue(1)
         self.pen_width_spinbox.valueChanged.connect(self.set_pen_size)
 
+        self.draw_mode_combobox = gui.draw_mode_combobox
+        self.draw_limit_picker = LimitColorPicker(self, gui.draw_options_widget)
+        gui.draw_options_grid_layout.addWidget(self.draw_limit_picker, 0, 0)
+        self.draw_mode_combobox.currentTextChanged.connect(self.update_draw_options_ui)
+        self.update_draw_options_ui(self.draw_mode_combobox.currentText())
+
         # Add a label, input field and toggle button for filling a color patch in the image
         self.flood_fill_button = gui.flood_fill_button
         self.flood_fill_button.clicked.connect(lambda: self.set_single_toggle_state('flood_fill_color_on'))
         self.flood_fill_mode_combobox = gui.flood_fill_mode_combobox
-        self.fill_options_grid_layout = gui.fill_options_grid_layout
         self.flood_fill_parameter_value = 0
-        self.limit_color = [0, 0, 0, 255]
-        self.limit_color_choose_on = False
-        self.limit_color_source_dropdown = None
-        self.limit_color_indicator = None
-        self.fill_option_spinbox = None
-        self.fill_option_label = None
-        self.clear_fill_options_layout()
+        self.fill_option_label = QtWidgets.QLabel("Similarity")
+        self.fill_option_spinbox = QtWidgets.QSpinBox(minimum=0, maximum=255)
+        self.fill_option_spinbox.valueChanged.connect(self.on_fill_parameter_changed)
+        self.fill_limit_picker = LimitColorPicker(self, gui.fill_options_widget)
+        options = gui.fill_options_grid_layout
+        options.addWidget(self.fill_option_label, 0, 0)  # P9.7: one row, no resizing
+        options.addWidget(self.fill_option_spinbox, 0, 1)
+        options.addWidget(self.fill_limit_picker, 0, 0, 1, 2)  # (instead of the spinbox)
+        options.setColumnStretch(1, 1)
+        options.setHorizontalSpacing(6)
         self.flood_fill_mode_combobox.currentTextChanged.connect(self.update_fill_options_ui)
         self.update_fill_options_ui(self.flood_fill_mode_combobox.currentText())
 
         # Add a label, input field and toggle button for replacing a color in the image
         self.replace_color_button = gui.replace_color_button
         self.replace_color_button.clicked.connect(lambda: self.set_single_toggle_state('replace_color_on'))
+
+        self.show_tool_options("Draw")
+        self.update_option_icons()
+        theme.on_change(self.update_option_icons)
 
         # Color Chooser button and display
         self.default_color_buttons_layout = gui.default_color_buttons_layout
@@ -571,10 +628,7 @@ class ImageColorer(MaskTools, QtCore.QObject):
             if color is not None:
                 self.set_active_color(color)
         elif self.limit_color_choose_on:
-            color = self.choose_limit_color(event)
-            self.gui.image_canvas.viewport().setCursor(QtCore.Qt.CursorShape.ArrowCursor)
-            if color is not None:
-                self.set_limit_color(color)
+            self.choose_limit_color(event)
         elif self.color_drawing_on:
             self.start_color_drawing(event)
         elif self.flood_fill_color_on:
@@ -675,6 +729,8 @@ class ImageColorer(MaskTools, QtCore.QObject):
             # Set only the desired state
             setattr(self, state_property, state)
             sender.setChecked(state)
+            if state and state_property in ('color_drawing_on', 'flood_fill_color_on'):
+                self.show_tool_options("Draw" if state_property == 'color_drawing_on' else "Fill")
 
             # Set cursor accordingly
             if state_property == 'choose_color_on':
@@ -807,153 +863,82 @@ class ImageColorer(MaskTools, QtCore.QObject):
         gray = np.where(((yy // 4) + (xx // 4)) % 2 == 0, 255, 204).astype(np.uint8)
         return np.dstack([gray, gray, gray, np.full((h, w), 255, np.uint8)])
 
-    def _checker_qimage(self, h, w):
-        return QImage(np.ascontiguousarray(self._checker_rgba(h, w)).data, w, h, QImage.Format.Format_RGBA8888).copy()
+    @staticmethod
+    def _checker_qimage(h, w):
+        return QImage(np.ascontiguousarray(ImageColorer._checker_rgba(h, w)).data, w, h, QImage.Format.Format_RGBA8888).copy()
 
-    def set_limit_color(self, color_list):
-        self.limit_color = color_list
-        self.update_limit_color_indicator()
+    ### TOOL OPTIONS (pen, draw mode / fill mode and their limit colour) ###
 
-    def update_limit_color_indicator(self):
-        if self.limit_color_indicator is None:
-            return
-        r, g, b = self.limit_color[:3]
-        style = f"background-color: rgb({r}, {g}, {b}); border: 1px solid #444;"
-        self.limit_color_indicator.setStyleSheet(style)
+    def show_tool_options(self, tool):
+        """Show the settings of "Draw" or "Fill"; they stay until the other one is used (the icon tells whose)."""
+        self.gui.tool_options_stack.setCurrentWidget(
+            self.gui.draw_options_page if tool == "Draw" else self.gui.fill_options_page)
 
-    def clear_fill_options_layout(self):
-        while self.fill_options_grid_layout.count():
-            item = self.fill_options_grid_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-            else:
-                layout = item.layout()
-                if layout is not None:
-                    while layout.count():
-                        child = layout.takeAt(0)
-                        if child.widget() is not None:
-                            child.widget().deleteLater()
+    def update_option_icons(self):
+        for label, name in ((self.gui.draw_options_icon, "draw"), (self.gui.fill_options_icon, "fill")):
+            label.setPixmap(icons.icon(name).pixmap(40, 40))
+
+    def update_draw_options_ui(self, mode):
+        self.end_limit_color_pick()
+        self.draw_limit_picker.setVisible(mode != "Regular")
 
     def update_fill_options_ui(self, mode):
-        self.clear_fill_options_layout()
-        self.limit_color_choose_on = False
-
-        if mode in ["Regular", "To Contours"]:
-            return
-
-        if mode in ["Similar Color", "Diagonals + Similar"]:
-            self.show_fill_spinbox("Similarity")
-        elif mode == "Fill Lines":
-            self.show_fill_spinbox("Tolerance")
-        elif mode == "To Color":
-            self.show_to_color_options()
-
-    def show_fill_spinbox(self, label_text):
-        self.fill_option_label = QtWidgets.QLabel(label_text)
-        self.fill_option_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.fill_option_spinbox = QtWidgets.QSpinBox()
-        self.fill_option_spinbox.setMinimum(0)
-        self.fill_option_spinbox.setMaximum(255)
-        self.fill_option_spinbox.setValue(self.flood_fill_parameter_value)
-        self.fill_option_spinbox.valueChanged.connect(self.on_fill_parameter_changed)
-        self.fill_options_grid_layout.addWidget(self.fill_option_label, 0, 0)  # P9.7: one row, no resizing
-        self.fill_options_grid_layout.addWidget(self.fill_option_spinbox, 0, 1)
-        self.fill_options_grid_layout.setColumnStretch(1, 1)
+        self.end_limit_color_pick()
+        spinbox = mode in ("Similar Color", "Diagonals + Similar", "Fill Lines")
+        self.fill_option_label.setText("Tolerance" if mode == "Fill Lines" else "Similarity")
+        self.fill_option_label.setVisible(spinbox)
+        self.fill_option_spinbox.setVisible(spinbox)
+        self.fill_limit_picker.setVisible(mode == "To Color")
 
     def on_fill_parameter_changed(self, value):
         self.flood_fill_parameter_value = value
 
-    def show_to_color_options(self):
-        label = QtWidgets.QLabel("Limit color")
-        label.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        combo = QtWidgets.QComboBox()
-        combo.addItem("Choose source...")
-        combo.addItem("Color Palette")
-        combo.addItem("Image")
-        combo.addItem("Database")
-        combo.currentTextChanged.connect(self.on_limit_color_source_changed)
-        self.limit_color_source_dropdown = combo
+    @property
+    def limit_color_choose_on(self):
+        return self.limit_color_target is not None
 
-        self.limit_color_indicator = QtWidgets.QLabel()
-        self.limit_color_indicator.setFixedSize(48, 24)
-        self.limit_color_indicator.setFrameShape(QtWidgets.QFrame.Shape.Box)
-        self.limit_color_indicator.setAutoFillBackground(True)
-        self.update_limit_color_indicator()
+    def start_limit_color_pick(self, picker):
+        """The next click into the image gives the limit colour of `picker`."""
+        self.limit_color_target = picker
+        self._notify_state()
 
-        self.fill_options_grid_layout.addWidget(label, 0, 0)
-        self.fill_options_grid_layout.addWidget(combo, 0, 1)
-        self.fill_options_grid_layout.addWidget(self.limit_color_indicator, 0, 2)
-        self.fill_options_grid_layout.setColumnStretch(1, 1)
+    def end_limit_color_pick(self):
+        if self.limit_color_target is not None:
+            self.limit_color_target.source.setCurrentIndex(0)
+            self.limit_color_target = None
+            self._notify_state()
 
-    def on_limit_color_source_changed(self, source):
-        if source == "Color Palette":
-            self.prompt_limit_color_from_palette()
-            if self.limit_color_source_dropdown is not None:
-                self.limit_color_source_dropdown.setCurrentIndex(0)
-        elif source == "Image":
-            self.limit_color_choose_on = True
-        elif source == "Database":
-            self.prompt_limit_color_from_db()
-            if self.limit_color_source_dropdown is not None:
-                self.limit_color_source_dropdown.setCurrentIndex(0)
-
-    def prompt_limit_color_from_palette(self):
+    def select_color_from_palette(self):
+        """One of 16 standard colours [r, g, b], None if the dialog was closed."""
         dialog = QtWidgets.QDialog(self.gui)
         dialog.setWindowTitle("Pick Limit Color")
         layout = QtWidgets.QGridLayout(dialog)
+        chosen = []
 
-        colors = [
-            "#FFFFFF", "#000000", "#FF0000", "#00FF00", "#0000FF",
-            "#FFFF00", "#FF00FF", "#00FFFF", "#808080", "#800000",
-            "#008000", "#000080", "#808000", "#800080", "#008080",
-            "#C0C0C0"
-        ]
-
-        def hex_to_rgb(hex_string):
-            hex_string = hex_string.lstrip('#')
-            return [int(hex_string[i:i+2], 16) for i in (0, 2, 4)]
-
-        def on_palette_color(chosen_color):
-            self.set_limit_color(chosen_color + [255])
+        def on_palette_color(color):
+            chosen.append([color.red(), color.green(), color.blue()])
             dialog.accept()
-            if self.limit_color_source_dropdown is not None:
-                self.limit_color_source_dropdown.setCurrentIndex(0)
 
-        for index, hex_color in enumerate(colors):
+        for index, hex_color in enumerate((
+                "#FFFFFF", "#000000", "#FF0000", "#00FF00", "#0000FF", "#FFFF00", "#FF00FF", "#00FFFF",
+                "#808080", "#800000", "#008000", "#000080", "#808000", "#800080", "#008080", "#C0C0C0")):
             btn = QtWidgets.QPushButton()
             btn.setFixedSize(24, 24)
             btn.setStyleSheet(f"background-color: {hex_color}; border: 1px solid #444;")
-            rgb_color = hex_to_rgb(hex_color)
-            btn.clicked.connect(lambda checked, c=rgb_color: on_palette_color(c))
+            btn.clicked.connect(lambda checked, c=QColor(hex_color): on_palette_color(c))
             layout.addWidget(btn, index // 8, index % 8)
-
         dialog.exec()
-
-    def prompt_limit_color_from_db(self):
-        color = self.select_color_from_db()
-        if color is not None:
-            self.set_limit_color(color + [255])
-        if self.limit_color_source_dropdown is not None:
-            self.limit_color_source_dropdown.setCurrentIndex(0)
+        return chosen[0] if chosen else None
 
     def choose_limit_color(self, event):
+        """The clicked colour of the image becomes the limit colour."""
         image_matrix = self.data_handler.image_matrix
-        if image_matrix is None:
-            self.limit_color_choose_on = False
-            return
-
-        height_px, width_px = image_matrix.shape[:2]
-        x_canvas = event.position().x()
-        y_canvas = event.position().y()
-        x_img, y_img = self.data_handler.canvas_to_image_coords(x_canvas, y_canvas)
-
-        if 0 <= x_img < width_px and 0 <= y_img < height_px:
-            self.set_limit_color([int(v) for v in image_matrix[y_img, x_img]])
-
-        self.limit_color_choose_on = False
-        if self.limit_color_source_dropdown is not None:
-            self.limit_color_source_dropdown.setCurrentIndex(0)
+        if image_matrix is not None:
+            h, w = image_matrix.shape[:2]
+            x, y = self.data_handler.canvas_to_image_coords(event.position().x(), event.position().y())
+            if 0 <= x < w and 0 <= y < h:
+                self.limit_color_target.set_color(image_matrix[y, x])
+        self.end_limit_color_pick()
 
     ### COLORING METHODS ###
 
@@ -976,7 +961,7 @@ class ImageColorer(MaskTools, QtCore.QObject):
         # self.is_currently_drawing = True
         
         # the image pixel under the mouse; the round pen tip is stamped there (Brush)
-        self.stroke = Brush.Stroke(self.pen_size, self._pixel_under(event))
+        self.stroke = Brush.Stroke(self.pen_size, self._pixel_under(event), self._draw_filter())
         self.current_path = self.stroke.path()
 
         # in the clip layer of the image item: they move with it and are cut at the image edge
@@ -1000,7 +985,10 @@ class ImageColorer(MaskTools, QtCore.QObject):
 
     def stop_color_drawing(self, event):
         if self.temp_path_item is not None:
-            if self.undo_manager:
+            if self.stroke.region.isEmpty():  # draw mode: there was no pixel to paint
+                self.data_handler.active_color_overlays.remove(self.temp_path_item)
+                self.gui.image_scene.removeItem(self.temp_path_item)
+            elif self.undo_manager:
                 action = ColorOverlayAction(
                     [self.temp_path_item],
                     self.gui.image_scene,
@@ -1011,6 +999,23 @@ class ImageColorer(MaskTools, QtCore.QObject):
             self.temp_path_item = None
             self.current_path = None
             self.stroke = None
+
+    def _draw_filter(self):
+        """Draw mode: the pixels Brush.Stroke may paint, by the colours of the image (None = all)."""
+        mode = self.draw_mode_combobox.currentText()
+        image = self.data_handler.image_matrix
+        if mode == "Regular" or image is None:
+            return None
+        limit_color, only_on = np.asarray(self.draw_limit_picker.color), mode == "Only on"
+
+        def allowed(x, y, w, h):
+            mask = np.zeros((h, w), bool)  # nothing outside the image
+            left, top = max(x, 0), max(y, 0)
+            part = image[top:max(y + h, 0), left:max(x + w, 0)]
+            mask[top - y:top - y + part.shape[0], left - x:left - x + part.shape[1]] = \
+                np.all(part == limit_color, axis=2) == only_on
+            return mask
+        return allowed
 
     def _pixel_under(self, event):
         """Image pixel (x, y) under the mouse of a canvas event."""
@@ -1045,7 +1050,7 @@ class ImageColorer(MaskTools, QtCore.QObject):
 
         color_mask = fill.fill_region(
             image_matrix, (x_image, y_image), mode, tolerance=self.flood_fill_parameter_value,
-            fill_color=self.active_color, limit_color=self.limit_color, region=region, contour_mask=self.contour_mask)
+            fill_color=self.active_color, limit_color=self.fill_limit_picker.color, region=region, contour_mask=self.contour_mask)
 
         # create overlay and add to stack
         if np.any(color_mask):

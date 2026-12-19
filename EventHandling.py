@@ -36,9 +36,10 @@ class EventHandler(QtCore.QObject):
     def add_canvas_event_callback(self, callback):
         self.canvas_event_callbacks.append(callback)
     
-    def add_canvas_event_filter(self, callback):
-        """Like a canvas callback, but runs first and may hide the event from the others (return True)."""
-        self.canvas_event_filters.append(callback)
+    def add_canvas_event_filter(self, callback, first=False):
+        """Like a canvas callback, but runs first and may hide the event from the others (return True).
+        first: before all other filters."""
+        self.canvas_event_filters.insert(0 if first else len(self.canvas_event_filters), callback)
 
     def add_global_event_callback(self, callback):
         self.global_event_callbacks.append(callback)

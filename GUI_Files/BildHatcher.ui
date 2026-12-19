@@ -3085,138 +3085,318 @@ QPushButton[styleClass="SectionTab"]:checked {
                        </property>
                       </widget>
                      </item>
-                     <item row="1" column="0">
-                      <widget class="QLabel" name="pen_width_label">
-                       <property name="alignment">
-                        <set>Qt::AlignCenter</set>
-                       </property>
-                       <property name="text">
-                        <string>Pen (px)</string>
-                       </property>
-                       <property name="toolTip">
-                        <string>Pen width (pixels)</string>
-                       </property>
-                      </widget>
-                     </item>
-                     <item row="1" column="1" colspan="2">
-                      <widget class="QSpinBox" name="pen_width_spinbox">
-                       <property name="buttonSymbols">
-                        <enum>QAbstractSpinBox::UpDownArrows</enum>
-                       </property>
-                       <property name="minimum">
-                        <number>1</number>
-                       </property>
-                       <property name="maximum">
-                        <number>100</number>
-                       </property>
-                       <property name="maximumSize">
-                        <size>
-                         <width>64</width>
-                         <height>16777215</height>
-                        </size>
-                       </property>
-                      </widget>
-                     </item>
-                     <item row="2" column="0">
-                      <widget class="QLabel" name="label_19">
-                       <property name="alignment">
-                        <set>Qt::AlignCenter</set>
-                       </property>
-                       <property name="text">
-                        <string>Fill Mode</string>
-                       </property>
-                      </widget>
-                     </item>
-                     <item row="2" column="1" colspan="2">
-                      <widget class="QComboBox" name="flood_fill_mode_combobox">
-                       <item>
-                        <property name="text">
-                         <string>Regular</string>
-                        </property>
-                       </item>
-                       <item>
-                        <property name="text">
-                         <string>Include Diagonals</string>
-                        </property>
-                       </item>
-                       <item>
-                        <property name="text">
-                         <string>Similar Color</string>
-                        </property>
-                       </item>
-                       <item>
-                        <property name="text">
-                         <string>Diagonals + Similar</string>
-                        </property>
-                       </item>
-                       <item>
-                        <property name="text">
-                         <string>To Contours</string>
-                        </property>
-                       </item>
-                       <item>
-                        <property name="text">
-                         <string>To Color</string>
-                        </property>
-                       </item>
-                       <item>
-                        <property name="text">
-                         <string>Fill Lines</string>
-                        </property>
-                       </item>
-                       <property name="maximumSize">
-                        <size>
-                         <width>140</width>
-                         <height>16777215</height>
-                        </size>
-                       </property>
-                      </widget>
-                     </item>
-                     <item row="3" column="0" colspan="3">
-                      <widget class="QWidget" name="fill_options_widget">
-                       <layout class="QGridLayout" name="fill_options_grid_layout">
-                        <property name="leftMargin">
-                         <number>0</number>
-                        </property>
-                        <property name="topMargin">
-                         <number>0</number>
-                        </property>
-                        <property name="rightMargin">
-                         <number>0</number>
-                        </property>
-                        <property name="bottomMargin">
-                         <number>0</number>
-                        </property>
-                       </layout>
-                       <property name="minimumSize">
-                        <size>
-                         <width>0</width>
-                         <height>30</height>
-                        </size>
-                       </property>
-                       <property name="maximumSize">
-                        <size>
-                         <width>16777215</width>
-                         <height>30</height>
-                        </size>
-                       </property>
-                       <property name="sizePolicy">
-                        <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
-                         <horstretch>0</horstretch>
-                         <verstretch>0</verstretch>
-                        </sizepolicy>
-                       </property>
-                       <property name="styleSheet">
-                        <string>#fill_options_widget { background: transparent; }</string>
-                       </property>
-                      </widget>
-                     </item>
                      <property name="leftMargin">
                       <number>0</number>
                      </property>
                      <property name="rightMargin">
                       <number>0</number>
                      </property>
+                     <item row="1" column="0" colspan="3">
+                      <widget class="QStackedWidget" name="tool_options_stack">
+                       <property name="minimumSize">
+                        <size>
+                         <width>0</width>
+                         <height>64</height>
+                        </size>
+                       </property>
+                       <property name="maximumSize">
+                        <size>
+                         <width>16777215</width>
+                         <height>64</height>
+                        </size>
+                       </property>
+                       <widget class="QWidget" name="draw_options_page">
+                        <layout class="QGridLayout" name="draw_options_page_grid">
+                         <property name="leftMargin">
+                          <number>0</number>
+                         </property>
+                         <property name="topMargin">
+                          <number>0</number>
+                         </property>
+                         <property name="rightMargin">
+                          <number>0</number>
+                         </property>
+                         <property name="bottomMargin">
+                          <number>0</number>
+                         </property>
+                         <property name="horizontalSpacing">
+                          <number>4</number>
+                         </property>
+                         <property name="verticalSpacing">
+                          <number>4</number>
+                         </property>
+                         <item row="0" column="0">
+                          <widget class="QLabel" name="draw_options_icon">
+                           <property name="minimumSize">
+                            <size>
+                             <width>20</width>
+                             <height>20</height>
+                            </size>
+                           </property>
+                           <property name="maximumSize">
+                            <size>
+                             <width>20</width>
+                             <height>20</height>
+                            </size>
+                           </property>
+                           <property name="toolTip">
+                            <string>Settings of Draw</string>
+                           </property>
+                           <property name="pixmap">
+                            <pixmap>icons/draw.svg</pixmap>
+                           </property>
+                           <property name="scaledContents">
+                            <bool>true</bool>
+                           </property>
+                          </widget>
+                         </item>
+                         <item row="0" column="1">
+                          <widget class="QLabel" name="pen_width_label">
+                           <property name="alignment">
+                            <set>Qt::AlignCenter</set>
+                           </property>
+                           <property name="text">
+                            <string>Pen</string>
+                           </property>
+                           <property name="toolTip">
+                            <string>Pen width (px)</string>
+                           </property>
+                          </widget>
+                         </item>
+                         <item row="0" column="2">
+                          <widget class="QSpinBox" name="pen_width_spinbox">
+                           <property name="buttonSymbols">
+                            <enum>QAbstractSpinBox::UpDownArrows</enum>
+                           </property>
+                           <property name="minimum">
+                            <number>1</number>
+                           </property>
+                           <property name="maximum">
+                            <number>100</number>
+                           </property>
+                           <property name="maximumSize">
+                            <size>
+                             <width>64</width>
+                             <height>16777215</height>
+                            </size>
+                           </property>
+                          </widget>
+                         </item>
+                         <item row="0" column="3">
+                          <widget class="QComboBox" name="draw_mode_combobox">
+                           <property name="maximumSize">
+                            <size>
+                             <width>140</width>
+                             <height>16777215</height>
+                            </size>
+                           </property>
+                           <property name="toolTip">
+                            <string>Draw mode: everywhere / only on one color of the image / everywhere but on one color</string>
+                           </property>
+                           <item>
+                            <property name="text">
+                             <string>Regular</string>
+                            </property>
+                           </item>
+                           <item>
+                            <property name="text">
+                             <string>Only on</string>
+                            </property>
+                           </item>
+                           <item>
+                            <property name="text">
+                             <string>All but</string>
+                            </property>
+                           </item>
+                          </widget>
+                         </item>
+                         <item row="1" column="0" colspan="4">
+                          <widget class="QWidget" name="draw_options_widget">
+                           <layout class="QGridLayout" name="draw_options_grid_layout">
+                            <property name="leftMargin">
+                             <number>0</number>
+                            </property>
+                            <property name="topMargin">
+                             <number>0</number>
+                            </property>
+                            <property name="rightMargin">
+                             <number>0</number>
+                            </property>
+                            <property name="bottomMargin">
+                             <number>0</number>
+                            </property>
+                           </layout>
+                           <property name="minimumSize">
+                            <size>
+                             <width>0</width>
+                             <height>30</height>
+                            </size>
+                           </property>
+                           <property name="maximumSize">
+                            <size>
+                             <width>16777215</width>
+                             <height>30</height>
+                            </size>
+                           </property>
+                           <property name="sizePolicy">
+                            <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+                             <horstretch>0</horstretch>
+                             <verstretch>0</verstretch>
+                            </sizepolicy>
+                           </property>
+                           <property name="styleSheet">
+                            <string>#draw_options_widget { background: transparent; }</string>
+                           </property>
+                          </widget>
+                         </item>
+                        </layout>
+                       </widget>
+                       <widget class="QWidget" name="fill_options_page">
+                        <layout class="QGridLayout" name="fill_options_page_grid">
+                         <property name="leftMargin">
+                          <number>0</number>
+                         </property>
+                         <property name="topMargin">
+                          <number>0</number>
+                         </property>
+                         <property name="rightMargin">
+                          <number>0</number>
+                         </property>
+                         <property name="bottomMargin">
+                          <number>0</number>
+                         </property>
+                         <property name="horizontalSpacing">
+                          <number>4</number>
+                         </property>
+                         <property name="verticalSpacing">
+                          <number>4</number>
+                         </property>
+                         <item row="0" column="0">
+                          <widget class="QLabel" name="fill_options_icon">
+                           <property name="minimumSize">
+                            <size>
+                             <width>20</width>
+                             <height>20</height>
+                            </size>
+                           </property>
+                           <property name="maximumSize">
+                            <size>
+                             <width>20</width>
+                             <height>20</height>
+                            </size>
+                           </property>
+                           <property name="toolTip">
+                            <string>Settings of Fill</string>
+                           </property>
+                           <property name="pixmap">
+                            <pixmap>icons/fill.svg</pixmap>
+                           </property>
+                           <property name="scaledContents">
+                            <bool>true</bool>
+                           </property>
+                          </widget>
+                         </item>
+                         <item row="0" column="1">
+                          <widget class="QLabel" name="label_19">
+                           <property name="alignment">
+                            <set>Qt::AlignCenter</set>
+                           </property>
+                           <property name="text">
+                            <string>Mode</string>
+                           </property>
+                           <property name="toolTip">
+                            <string>Fill mode</string>
+                           </property>
+                          </widget>
+                         </item>
+                         <item row="0" column="2">
+                          <widget class="QComboBox" name="flood_fill_mode_combobox">
+                           <item>
+                            <property name="text">
+                             <string>Regular</string>
+                            </property>
+                           </item>
+                           <item>
+                            <property name="text">
+                             <string>Include Diagonals</string>
+                            </property>
+                           </item>
+                           <item>
+                            <property name="text">
+                             <string>Similar Color</string>
+                            </property>
+                           </item>
+                           <item>
+                            <property name="text">
+                             <string>Diagonals + Similar</string>
+                            </property>
+                           </item>
+                           <item>
+                            <property name="text">
+                             <string>To Contours</string>
+                            </property>
+                           </item>
+                           <item>
+                            <property name="text">
+                             <string>To Color</string>
+                            </property>
+                           </item>
+                           <item>
+                            <property name="text">
+                             <string>Fill Lines</string>
+                            </property>
+                           </item>
+                           <property name="maximumSize">
+                            <size>
+                             <width>140</width>
+                             <height>16777215</height>
+                            </size>
+                           </property>
+                          </widget>
+                         </item>
+                         <item row="1" column="0" colspan="3">
+                          <widget class="QWidget" name="fill_options_widget">
+                           <layout class="QGridLayout" name="fill_options_grid_layout">
+                            <property name="leftMargin">
+                             <number>0</number>
+                            </property>
+                            <property name="topMargin">
+                             <number>0</number>
+                            </property>
+                            <property name="rightMargin">
+                             <number>0</number>
+                            </property>
+                            <property name="bottomMargin">
+                             <number>0</number>
+                            </property>
+                           </layout>
+                           <property name="minimumSize">
+                            <size>
+                             <width>0</width>
+                             <height>30</height>
+                            </size>
+                           </property>
+                           <property name="maximumSize">
+                            <size>
+                             <width>16777215</width>
+                             <height>30</height>
+                            </size>
+                           </property>
+                           <property name="sizePolicy">
+                            <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+                             <horstretch>0</horstretch>
+                             <verstretch>0</verstretch>
+                            </sizepolicy>
+                           </property>
+                           <property name="styleSheet">
+                            <string>#fill_options_widget { background: transparent; }</string>
+                           </property>
+                          </widget>
+                         </item>
+                        </layout>
+                       </widget>
+                      </widget>
+                     </item>
                     </layout>
                     <property name="title">
                      <string>Tools</string>

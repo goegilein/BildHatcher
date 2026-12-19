@@ -71,24 +71,40 @@ def line_pixels(a, b):
     return points
 
 
-class Stroke:
-    """A pen stroke in image pixels: starts with a dot under the pen, line_to draws on to the next pixel."""
+def mask_region(mask, x=0, y=0):
+    """The True pixels of a bool mask as a QRegion; pixel (0, 0) of the mask lies at (x, y)."""
+    h, w = mask.shape
+    data = np.where(mask, 0, 255).astype(np.uint8).tobytes()  # black = set in a QBitmap
+    image = QtGui.QImage(data, w, h, w, QtGui.QImage.Format.Format_Grayscale8)
+    return QtGui.QRegion(QtGui.QBitmap.fromImage(image)).translated(x, y)
 
-    def __init__(self, width, start):
+
+class Stroke:
+    """A pen stroke in image pixels: starts with a dot under the pen, line_to draws on to the next pixel.
+    allowed: optional function (x, y, w, h) -> bool mask (h, w) of the pixels that may be painted there (draw modes);
+    it is only asked for the rectangles under the pen."""
+
+    def __init__(self, width, start, allowed=None):
         self.width = max(int(width), 1)
+        self.allowed = allowed
         self.region = QtGui.QRegion()
         self.last = (int(start[0]), int(start[1]))
-        self._stamp(self.last)
+        self._stamp([self.last])
 
-    def _stamp(self, point):
-        self.region = self.region.united(footprint_region(point[0], point[1], self.width))
+    def _stamp(self, points):
+        drawn = QtGui.QRegion()
+        for x, y in points:
+            drawn = drawn.united(footprint_region(x, y, self.width))
+        if self.allowed is not None:
+            x, y, w, h = drawn.boundingRect().getRect()
+            drawn = drawn.intersected(mask_region(self.allowed(x, y, w, h), x, y))
+        self.region = self.region.united(drawn)
 
     def line_to(self, point):
         point = (int(point[0]), int(point[1]))
         if point == self.last:
             return False
-        for p in line_pixels(self.last, point)[1:]:
-            self._stamp(p)
+        self._stamp(line_pixels(self.last, point)[1:])
         self.last = point
         return True
 

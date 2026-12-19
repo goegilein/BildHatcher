@@ -182,7 +182,7 @@ class CanvasCursors:
         return TRANSPARENT_PAINT if rgba[3] == 0 else "{:02X}{:02X}{:02X}".format(*rgba[:3])
 
     def update(self):
-        tool = self.colorer.active_tool
+        tool = "Pick" if self.colorer.limit_color_choose_on else self.colorer.active_tool
         if tool in CURSORS:
             name, hot = CURSORS[tool]
             self.viewport.setCursor(make_cursor(name, hot, self.paint_hex(), self.viewport.devicePixelRatioF()))
@@ -568,8 +568,8 @@ class SingleActiveTool:
         colorer = self.c.image_colorer
         colorer.cancel_mask_drawing()  # before the polygon tool is unchecked (unchecking finishes the polygon)
         ended = self.active()
-        if getattr(colorer, "limit_color_choose_on", False):  # picking the limit colour of the fill
-            colorer.limit_color_choose_on = False
+        if colorer.limit_color_choose_on:  # picking the limit colour of draw / fill
+            colorer.end_limit_color_pick()
             ended.append("limit color")
         self._switching = True
         try:

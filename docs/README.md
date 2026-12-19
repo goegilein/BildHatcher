@@ -30,6 +30,12 @@ python main.py
   `P` pick a colour from the image, `C` more colours, `T` transparent. They work with the panel closed.
 - **Tool wheel:** hold the right mouse button over the image, move to a tool, release. A short right click
   keeps the wheel open; click a tool (centre or `Esc` closes).
+- **Draw modes:** *Regular* paints everywhere, *Only on* only on one colour of the image, *All but* everywhere
+  except on it. Painted colours that are not imprinted yet do not count. The settings below the tools belong to
+  the tool whose icon they show; they stay when the tool is switched off.
+- **Touchscreen mode** (*Modes*): on the canvas, fingers only move (one finger) and zoom (two fingers) the image;
+  everything that edits it needs the pen (or the mouse). Buttons, menus and drop-downs take both. The hand resting
+  on the screen is ignored while the pen is in use.
 - Undo / redo: `Ctrl+Z` / `Ctrl+Y`.
 
 ## Tests
@@ -53,6 +59,7 @@ UPDATE_GOLDEN=1 python -m pytest tests/test_characterization.py
 |---|---|
 | `main.py` | Starts the app; `create_main_window()` / `create_components()` build the UI (also used by the tests) |
 | `MainLayout.py` | Toolbar and settings panel (groups, sections, pictograms); section contents come from the .ui file |
+| `TouchInput.py` | Touchscreen mode: tells fingers (move / zoom) and pen (edit) apart on the canvas |
 | `Tools.py` | Hotkeys, active-tool indicator, tool wheel and canvas cursors (pen outline) for the colour tools |
 | `icons.py` | Pictograms for the code-built parts; the icons live in `GUI_Files/icons/<meaning>.svg` (origins and licences: `GUI_Files/icons/SOURCES.md`) |
 | `theme.py` | The app's look ("Atelier", after piupulaser.de), dark or bright (*Modes > Bright Mode*, remembered): renders `GUI_Files/styles/atelier.qss` with the mode's palette, loads the fonts, switches pictograms and code-drawn colours at run time |
