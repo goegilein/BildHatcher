@@ -575,11 +575,6 @@ QGroupBox[styleClass="verticalSubFrame"]::title {
 	font-size: 8pt;
 }
 
-/* the tool whose settings are shown below the buttons (also while it is switched off): gold bottom edge, like a tab */
-QPushButton[optionsShown="true"], QGroupBox[styleClass="outsideFrame"] QPushButton[optionsShown="true"] {
-	border-bottom: 3px solid #D0A76F;
-}
-
 /* IconButton: square pictogram tile */
 QPushButton[styleClass="IconButton"] {
 	background-color: #1E2738;

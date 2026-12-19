@@ -672,13 +672,6 @@ def pin_icon(filled):
     return svg(line(needle, INK, 1.6), polygon(outline, fill, INK, 1.5))
 
 
-def eraser(origin=(12, 11), angle=-45, scale=1.0):
-    """Eraser block (pink rubber at the lower left, blue sleeve)."""
-    rubber = place([(-8.5, -4), (-2, -4), (-2, 4), (-8.5, 4)], origin, angle, scale)
-    sleeve = place([(-2, -4), (8.5, -4), (8.5, 4), (-2, 4)], origin, angle, scale)
-    return "\n".join([polygon(sleeve, BLUE, INK, 1.5), polygon(rubber, "#F48FB1", INK, 1.5)])
-
-
 def mask_lift():
     """Lift off a mask: square dashed mask with a thick arrow pointing up in the middle."""
     arrow_up = polygon([(12, 5.5), (17.5, 11.5), (14.2, 11.5), (14.2, 18), (9.8, 18), (9.8, 11.5), (6.5, 11.5)],
@@ -1024,9 +1017,6 @@ ICONS = {
     # --- tools (P11) ---
     "tool-none": mouse_device,
     "cursor-draw": lambda: cursor_svg(pencil(CURSOR_TIP, -45, 30, 6.4)),
-    # its left corner is the hot spot, pixel (1, 24): the lower one still fits into the picture
-    "cursor-erase": lambda: cursor_svg(eraser((1.5 + 12.5 * 0.7071, 24.5 - 4.5 * 0.7071), -45)),
-    "eraser": lambda: svg(eraser(), line([(9, 21.5), (21, 21.5)], INK, 1.6)),
     "cursor-fill": cursor_fill,
     "cursor-replace": cursor_replace,
     "cursor-pick": lambda: cursor_svg(pipette(CURSOR_TIP, -45)),
