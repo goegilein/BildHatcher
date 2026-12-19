@@ -16,6 +16,7 @@ IMAGE_SETTINGS = {
     'brightness': 'brightness_slider',
     'contrast': 'contrast_slider',
     'pen_width': 'pen_width_spinbox',
+    'draw_mode': 'draw_mode_combobox',
     'contour_thickness': 'contour_thickness_spinbox',
     'contour_space': 'contour_space_spinbox',
 }

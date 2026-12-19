@@ -71,17 +71,52 @@ def line_pixels(a, b):
     return points
 
 
-class Stroke:
-    """A pen stroke in image pixels: starts with a dot under the pen, line_to draws on to the next pixel."""
+def mask_region(mask, x=0, y=0):
+    """The True pixels of a bool mask as a QRegion; pixel (0, 0) of the mask lies at (x, y)."""
+    if not mask.any():
+        return QtGui.QRegion()
+    h, w = mask.shape
+    gray = np.where(mask, 0, 255).astype(np.uint8)  # black = set in a QBitmap
+    data = gray.tobytes()
+    image = QtGui.QImage(data, w, h, w, QtGui.QImage.Format.Format_Grayscale8)
+    return QtGui.QRegion(QtGui.QBitmap.fromImage(image)).translated(x, y)
 
-    def __init__(self, width, start):
+
+def region_mask(region, height, width):
+    """The pixels of a QRegion inside an image as a bool mask (height, width)."""
+    image = QtGui.QImage(width, height, QtGui.QImage.Format.Format_Grayscale8)
+    image.fill(0)
+    path = QtGui.QPainterPath()
+    path.addRegion(region)
+    painter = QtGui.QPainter(image)
+    painter.fillPath(path, QtGui.QColor("white"))
+    painter.end()
+    bits = image.constBits()
+    bits.setsize(image.sizeInBytes())
+    return np.frombuffer(bits, np.uint8).reshape(height, image.bytesPerLine())[:, :width] > 0
+
+
+class Stroke:
+    """A pen stroke in image pixels: starts with a dot under the pen, line_to draws on to the next pixel.
+    allowed: optional bool mask (H, W) of the image pixels the pen may paint (draw modes)."""
+
+    def __init__(self, width, start, allowed=None):
         self.width = max(int(width), 1)
+        self.allowed = allowed
         self.region = QtGui.QRegion()
         self.last = (int(start[0]), int(start[1]))
         self._stamp(self.last)
 
     def _stamp(self, point):
-        self.region = self.region.united(footprint_region(point[0], point[1], self.width))
+        tip = footprint_region(point[0], point[1], self.width)
+        if self.allowed is not None:
+            h, w = self.allowed.shape
+            box = tip.boundingRect().intersected(QtCore.QRect(0, 0, w, h))
+            if box.isEmpty():
+                return
+            part = self.allowed[box.top():box.bottom() + 1, box.left():box.right() + 1]
+            tip = tip.intersected(mask_region(part, box.left(), box.top()))
+        self.region = self.region.united(tip)
 
     def line_to(self, point):
         point = (int(point[0]), int(point[1]))

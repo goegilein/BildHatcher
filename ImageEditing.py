@@ -9,7 +9,7 @@ import numpy as np
 from Database.database_main import DatabaseNavigatorWidget,NavigatorMode
 from HelperClasses import DBColorPalette
 import random
-from UndoRedo import ColorOverlayAction, ImprintColorOverlaysAction, ImageMatrixAction
+from UndoRedo import ColorOverlayAction, ImprintColorOverlaysAction, ImageMatrixAction, ReplaceOverlaysAction
 from core import fill, image_doc, palette
 from core import contours as contour_tools
 import ColorProfile
@@ -335,7 +335,53 @@ from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                              QLabel, QSlider)
 from PyQt6.QtCore import Qt, QPointF
 
+class LimitColorPicker(QWidget):
+    """The extra colour of a tool (Draw: "Only on" / "All but", Fill: "To Color"): where to take it from, and a
+    swatch of the chosen one. Draw and Fill each have their own, so each remembers its colour."""
+
+    def __init__(self, colorer, parent):
+        super().__init__(parent)
+        self.colorer = colorer
+        self.source = QtWidgets.QComboBox()
+        self.source.addItems(["Choose source...", "Color Palette", "Image", "Database"])
+        self.source.textActivated.connect(self.choose)  # (also when the shown source is chosen again)
+        self.swatch = QtWidgets.QLabel()
+        self.swatch.setFixedSize(48, 24)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QLabel("Color"))
+        row.addWidget(self.source, 1)
+        row.addWidget(self.swatch)
+        self.set_color([0, 0, 0, 255])
+
+    def set_color(self, rgba):
+        self.color = [int(v) for v in rgba]
+        if self.color[3] == 0:  # transparent: checkerboard
+            self.swatch.setStyleSheet("border: 1px solid #444;")
+            self.swatch.setPixmap(QPixmap.fromImage(ImageColorer._checker_qimage(24, 48)))
+        else:
+            self.swatch.clear()
+            self.swatch.setStyleSheet("background-color: rgb({}, {}, {}); border: 1px solid #444;".format(*self.color))
+
+    def choose(self, source):
+        self.colorer.end_limit_color_pick()
+        if source == "Image":
+            self.source.setCurrentText(source)  # shown while waiting for the click
+            self.colorer.start_limit_color_pick(self)
+            return
+        color = None
+        if source == "Color Palette":
+            color = self.colorer.select_color_from_palette()
+        elif source == "Database":
+            color = self.colorer.select_color_from_db()
+        if color is not None:
+            self.set_color(list(color[:3]) + [255])
+        self.source.setCurrentIndex(0)
+
+
 class ImageColorer(MaskTools, QtCore.QObject):
+
+    NO_OVERLAY = -1000  # value of the pixels without a colour overlay in _overlay_layer (no colour is close to it)
     
     def __init__(self, data_handler, event_handler, gui):
         super().__init__()  # Call the superclass constructor
@@ -344,6 +390,9 @@ class ImageColorer(MaskTools, QtCore.QObject):
         self.gui = gui
         self.undo_manager = getattr(data_handler, "undo_manager", None)
         self.active_color = [255, 255, 255, 255]  # RGBA, alpha 0 = transparent (erases)
+        self.eraser_on = False  # the eraser is the active "colour": the tools remove colour overlays
+        self.limit_color_target = None  # the LimitColorPicker waiting for a click into the image
+        self._erase_preview = None  # while erasing with the pen: the ReplaceOverlaysAction of the merged preview
         self.state_callbacks = []  # P9.10: called after the active tool or colour changed (toolbar indicator)
 
         #Flags and variables for contouring
@@ -383,25 +432,37 @@ class ImageColorer(MaskTools, QtCore.QObject):
         self.pen_width_spinbox.setValue(1)
         self.pen_width_spinbox.valueChanged.connect(self.set_pen_size)
 
+        self.draw_mode_combobox = gui.draw_mode_combobox
+        self.draw_limit_picker = LimitColorPicker(self, gui.draw_options_widget)
+        gui.draw_options_grid_layout.addWidget(self.draw_limit_picker, 0, 0)
+        self.draw_mode_combobox.currentTextChanged.connect(self.update_draw_options_ui)
+        self.update_draw_options_ui(self.draw_mode_combobox.currentText())
+
         # Add a label, input field and toggle button for filling a color patch in the image
         self.flood_fill_button = gui.flood_fill_button
         self.flood_fill_button.clicked.connect(lambda: self.set_single_toggle_state('flood_fill_color_on'))
         self.flood_fill_mode_combobox = gui.flood_fill_mode_combobox
-        self.fill_options_grid_layout = gui.fill_options_grid_layout
         self.flood_fill_parameter_value = 0
-        self.limit_color = [0, 0, 0, 255]
-        self.limit_color_choose_on = False
-        self.limit_color_source_dropdown = None
-        self.limit_color_indicator = None
-        self.fill_option_spinbox = None
-        self.fill_option_label = None
-        self.clear_fill_options_layout()
+        self.fill_option_label = QtWidgets.QLabel("Similarity")
+        self.fill_option_spinbox = QtWidgets.QSpinBox(minimum=0, maximum=255)
+        self.fill_option_spinbox.valueChanged.connect(self.on_fill_parameter_changed)
+        self.fill_limit_picker = LimitColorPicker(self, gui.fill_options_widget)
+        options = gui.fill_options_grid_layout
+        options.addWidget(self.fill_option_label, 0, 0)  # P9.7: one row, no resizing
+        options.addWidget(self.fill_option_spinbox, 0, 1)
+        options.addWidget(self.fill_limit_picker, 0, 0, 1, 2)  # (instead of the spinbox)
+        options.setColumnStretch(1, 1)
+        options.setHorizontalSpacing(6)
         self.flood_fill_mode_combobox.currentTextChanged.connect(self.update_fill_options_ui)
         self.update_fill_options_ui(self.flood_fill_mode_combobox.currentText())
 
         # Add a label, input field and toggle button for replacing a color in the image
         self.replace_color_button = gui.replace_color_button
         self.replace_color_button.clicked.connect(lambda: self.set_single_toggle_state('replace_color_on'))
+
+        self.show_tool_options("Draw")
+        self.update_option_icons()
+        theme.on_change(self.update_option_icons)
 
         # Color Chooser button and display
         self.default_color_buttons_layout = gui.default_color_buttons_layout
@@ -527,7 +588,20 @@ class ImageColorer(MaskTools, QtCore.QObject):
         transparent_btn.setFixedHeight(25)
         theme.on_change(lambda: transparent_btn.setIcon(icons.icon("transparent")))  # P11.3
         transparent_btn.clicked.connect(lambda checked: self.set_active_color(list(image_doc.TRANSPARENT)))
-        self.default_color_buttons_layout.addWidget(transparent_btn, 3, 0, 1, 3)
+
+        eraser_btn = QtWidgets.QPushButton(objectName="eraser_color_button")
+        eraser_btn.setProperty("styleClass", "IconButton")
+        icons.set_icon(eraser_btn, "eraser", size=18,
+                       tooltip="Erase: draw / fill / replace remove color overlays that are not imprinted yet; "
+                               "the image stays as it is")
+        eraser_btn.setFixedHeight(25)
+        theme.on_change(lambda: eraser_btn.setIcon(icons.icon("eraser")))
+        eraser_btn.clicked.connect(lambda checked: self.set_eraser())
+        row = QHBoxLayout()
+        row.setSpacing(max(self.default_color_buttons_layout.horizontalSpacing(), 0))
+        row.addWidget(transparent_btn)
+        row.addWidget(eraser_btn)
+        self.default_color_buttons_layout.addLayout(row, 3, 0, 1, 3)
     
     ### EVENT HANDLING METHODS ###
 
@@ -571,10 +645,7 @@ class ImageColorer(MaskTools, QtCore.QObject):
             if color is not None:
                 self.set_active_color(color)
         elif self.limit_color_choose_on:
-            color = self.choose_limit_color(event)
-            self.gui.image_canvas.viewport().setCursor(QtCore.Qt.CursorShape.ArrowCursor)
-            if color is not None:
-                self.set_limit_color(color)
+            self.choose_limit_color(event)
         elif self.color_drawing_on:
             self.start_color_drawing(event)
         elif self.flood_fill_color_on:
@@ -648,6 +719,9 @@ class ImageColorer(MaskTools, QtCore.QObject):
             else:
                 state = None
             
+            if self.stroke is not None:  # switched by a hotkey while drawing: finish the stroke first
+                self.stop_color_drawing(None)
+
             # Reset all toggle states and buttons
             self.choose_color_on = False
             self.color_drawing_on = False
@@ -675,6 +749,8 @@ class ImageColorer(MaskTools, QtCore.QObject):
             # Set only the desired state
             setattr(self, state_property, state)
             sender.setChecked(state)
+            if state and state_property in ('color_drawing_on', 'flood_fill_color_on'):
+                self.show_tool_options("Draw" if state_property == 'color_drawing_on' else "Fill")
 
             # Set cursor accordingly
             if state_property == 'choose_color_on':
@@ -763,7 +839,8 @@ class ImageColorer(MaskTools, QtCore.QObject):
         return selected_color
 
     def set_active_color(self, color_list):
-        """color_list: [r, g, b] or [r, g, b, a]; a == 0 selects the transparent colour (eraser)."""
+        """color_list: [r, g, b] or [r, g, b, a]; a == 0 selects the transparent colour."""
+        self.eraser_on = False
         self.active_color = [int(v) for v in color_list] + [255] * (4 - len(color_list))
         if self.active_color[3] == 0:
             self.active_color = list(image_doc.TRANSPARENT)
@@ -782,6 +859,13 @@ class ImageColorer(MaskTools, QtCore.QObject):
         self.active_color_dislplay_edit.setStyleSheet(f"color: {opposite_color.name()}; background-color: {color.name()}")
         self._notify_state()
 
+    def set_eraser(self):
+        """The eraser instead of a colour: draw / fill / replace remove pending colour overlays."""
+        self.eraser_on = True
+        self.active_color_dislplay_edit.setText("Erase")
+        self.active_color_dislplay_edit.setStyleSheet("color: black; background-color: white")
+        self._notify_state()
+
     def _notify_state(self):
         for callback in self.state_callbacks:
             callback()
@@ -798,6 +882,7 @@ class ImageColorer(MaskTools, QtCore.QObject):
 
     @property
     def erasing(self):
+        """The active colour is transparent (cuts the image out when imprinted; not the eraser, see eraser_on)."""
         return self.active_color[3] == 0
 
     @staticmethod
@@ -807,153 +892,89 @@ class ImageColorer(MaskTools, QtCore.QObject):
         gray = np.where(((yy // 4) + (xx // 4)) % 2 == 0, 255, 204).astype(np.uint8)
         return np.dstack([gray, gray, gray, np.full((h, w), 255, np.uint8)])
 
-    def _checker_qimage(self, h, w):
-        return QImage(np.ascontiguousarray(self._checker_rgba(h, w)).data, w, h, QImage.Format.Format_RGBA8888).copy()
+    @staticmethod
+    def _checker_qimage(h, w):
+        return QImage(np.ascontiguousarray(ImageColorer._checker_rgba(h, w)).data, w, h, QImage.Format.Format_RGBA8888).copy()
 
-    def set_limit_color(self, color_list):
-        self.limit_color = color_list
-        self.update_limit_color_indicator()
+    ### TOOL OPTIONS (pen, draw mode / fill mode and their limit colour) ###
 
-    def update_limit_color_indicator(self):
-        if self.limit_color_indicator is None:
-            return
-        r, g, b = self.limit_color[:3]
-        style = f"background-color: rgb({r}, {g}, {b}); border: 1px solid #444;"
-        self.limit_color_indicator.setStyleSheet(style)
+    def show_tool_options(self, tool):
+        """Show the settings of "Draw" or "Fill"; they stay until the other one is used, its button is marked."""
+        self.gui.tool_options_stack.setCurrentWidget(
+            self.gui.draw_options_page if tool == "Draw" else self.gui.fill_options_page)
+        for button, name in ((self.toggle_draw_button, "Draw"), (self.flood_fill_button, "Fill")):
+            button.setProperty("optionsShown", name == tool)
+            button.style().unpolish(button)
+            button.style().polish(button)
 
-    def clear_fill_options_layout(self):
-        while self.fill_options_grid_layout.count():
-            item = self.fill_options_grid_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-            else:
-                layout = item.layout()
-                if layout is not None:
-                    while layout.count():
-                        child = layout.takeAt(0)
-                        if child.widget() is not None:
-                            child.widget().deleteLater()
+    def update_option_icons(self):
+        for label, name in ((self.gui.draw_options_icon, "draw"), (self.gui.fill_options_icon, "fill")):
+            label.setPixmap(icons.icon(name).pixmap(40, 40))
+
+    def update_draw_options_ui(self, mode):
+        self.end_limit_color_pick()
+        self.draw_limit_picker.setVisible(mode != "Regular")
 
     def update_fill_options_ui(self, mode):
-        self.clear_fill_options_layout()
-        self.limit_color_choose_on = False
-
-        if mode in ["Regular", "To Contours"]:
-            return
-
-        if mode in ["Similar Color", "Diagonals + Similar"]:
-            self.show_fill_spinbox("Similarity")
-        elif mode == "Fill Lines":
-            self.show_fill_spinbox("Tolerance")
-        elif mode == "To Color":
-            self.show_to_color_options()
-
-    def show_fill_spinbox(self, label_text):
-        self.fill_option_label = QtWidgets.QLabel(label_text)
-        self.fill_option_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.fill_option_spinbox = QtWidgets.QSpinBox()
-        self.fill_option_spinbox.setMinimum(0)
-        self.fill_option_spinbox.setMaximum(255)
-        self.fill_option_spinbox.setValue(self.flood_fill_parameter_value)
-        self.fill_option_spinbox.valueChanged.connect(self.on_fill_parameter_changed)
-        self.fill_options_grid_layout.addWidget(self.fill_option_label, 0, 0)  # P9.7: one row, no resizing
-        self.fill_options_grid_layout.addWidget(self.fill_option_spinbox, 0, 1)
-        self.fill_options_grid_layout.setColumnStretch(1, 1)
+        self.end_limit_color_pick()
+        spinbox = mode in ("Similar Color", "Diagonals + Similar", "Fill Lines")
+        self.fill_option_label.setText("Tolerance" if mode == "Fill Lines" else "Similarity")
+        self.fill_option_label.setVisible(spinbox)
+        self.fill_option_spinbox.setVisible(spinbox)
+        self.fill_limit_picker.setVisible(mode == "To Color")
 
     def on_fill_parameter_changed(self, value):
         self.flood_fill_parameter_value = value
 
-    def show_to_color_options(self):
-        label = QtWidgets.QLabel("Limit color")
-        label.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        combo = QtWidgets.QComboBox()
-        combo.addItem("Choose source...")
-        combo.addItem("Color Palette")
-        combo.addItem("Image")
-        combo.addItem("Database")
-        combo.currentTextChanged.connect(self.on_limit_color_source_changed)
-        self.limit_color_source_dropdown = combo
+    @property
+    def limit_color_choose_on(self):
+        return self.limit_color_target is not None
 
-        self.limit_color_indicator = QtWidgets.QLabel()
-        self.limit_color_indicator.setFixedSize(48, 24)
-        self.limit_color_indicator.setFrameShape(QtWidgets.QFrame.Shape.Box)
-        self.limit_color_indicator.setAutoFillBackground(True)
-        self.update_limit_color_indicator()
+    def start_limit_color_pick(self, picker):
+        """The next click into the image gives the limit colour of `picker`."""
+        self.limit_color_target = picker
+        self._notify_state()
 
-        self.fill_options_grid_layout.addWidget(label, 0, 0)
-        self.fill_options_grid_layout.addWidget(combo, 0, 1)
-        self.fill_options_grid_layout.addWidget(self.limit_color_indicator, 0, 2)
-        self.fill_options_grid_layout.setColumnStretch(1, 1)
+    def end_limit_color_pick(self):
+        if self.limit_color_target is not None:
+            self.limit_color_target.source.setCurrentIndex(0)
+            self.limit_color_target = None
+            self._notify_state()
 
-    def on_limit_color_source_changed(self, source):
-        if source == "Color Palette":
-            self.prompt_limit_color_from_palette()
-            if self.limit_color_source_dropdown is not None:
-                self.limit_color_source_dropdown.setCurrentIndex(0)
-        elif source == "Image":
-            self.limit_color_choose_on = True
-        elif source == "Database":
-            self.prompt_limit_color_from_db()
-            if self.limit_color_source_dropdown is not None:
-                self.limit_color_source_dropdown.setCurrentIndex(0)
-
-    def prompt_limit_color_from_palette(self):
+    def select_color_from_palette(self):
+        """One of 16 standard colours [r, g, b], None if the dialog was closed."""
         dialog = QtWidgets.QDialog(self.gui)
         dialog.setWindowTitle("Pick Limit Color")
         layout = QtWidgets.QGridLayout(dialog)
+        chosen = []
 
-        colors = [
-            "#FFFFFF", "#000000", "#FF0000", "#00FF00", "#0000FF",
-            "#FFFF00", "#FF00FF", "#00FFFF", "#808080", "#800000",
-            "#008000", "#000080", "#808000", "#800080", "#008080",
-            "#C0C0C0"
-        ]
-
-        def hex_to_rgb(hex_string):
-            hex_string = hex_string.lstrip('#')
-            return [int(hex_string[i:i+2], 16) for i in (0, 2, 4)]
-
-        def on_palette_color(chosen_color):
-            self.set_limit_color(chosen_color + [255])
+        def on_palette_color(color):
+            chosen.append([color.red(), color.green(), color.blue()])
             dialog.accept()
-            if self.limit_color_source_dropdown is not None:
-                self.limit_color_source_dropdown.setCurrentIndex(0)
 
-        for index, hex_color in enumerate(colors):
+        for index, hex_color in enumerate((
+                "#FFFFFF", "#000000", "#FF0000", "#00FF00", "#0000FF", "#FFFF00", "#FF00FF", "#00FFFF",
+                "#808080", "#800000", "#008000", "#000080", "#808000", "#800080", "#008080", "#C0C0C0")):
             btn = QtWidgets.QPushButton()
             btn.setFixedSize(24, 24)
             btn.setStyleSheet(f"background-color: {hex_color}; border: 1px solid #444;")
-            rgb_color = hex_to_rgb(hex_color)
-            btn.clicked.connect(lambda checked, c=rgb_color: on_palette_color(c))
+            btn.clicked.connect(lambda checked, c=QColor(hex_color): on_palette_color(c))
             layout.addWidget(btn, index // 8, index % 8)
-
         dialog.exec()
-
-    def prompt_limit_color_from_db(self):
-        color = self.select_color_from_db()
-        if color is not None:
-            self.set_limit_color(color + [255])
-        if self.limit_color_source_dropdown is not None:
-            self.limit_color_source_dropdown.setCurrentIndex(0)
+        return chosen[0] if chosen else None
 
     def choose_limit_color(self, event):
+        """The clicked colour: of the image, with the eraser of the overlay there (no overlay: keep waiting)."""
         image_matrix = self.data_handler.image_matrix
-        if image_matrix is None:
-            self.limit_color_choose_on = False
-            return
-
-        height_px, width_px = image_matrix.shape[:2]
-        x_canvas = event.position().x()
-        y_canvas = event.position().y()
-        x_img, y_img = self.data_handler.canvas_to_image_coords(x_canvas, y_canvas)
-
-        if 0 <= x_img < width_px and 0 <= y_img < height_px:
-            self.set_limit_color([int(v) for v in image_matrix[y_img, x_img]])
-
-        self.limit_color_choose_on = False
-        if self.limit_color_source_dropdown is not None:
-            self.limit_color_source_dropdown.setCurrentIndex(0)
+        if image_matrix is not None:
+            h, w = image_matrix.shape[:2]
+            x, y = self.data_handler.canvas_to_image_coords(event.position().x(), event.position().y())
+            if 0 <= x < w and 0 <= y < h:
+                color = (self._overlay_layer() if self.eraser_on else image_matrix)[y, x]
+                if color[3] == self.NO_OVERLAY:
+                    return
+                self.limit_color_target.set_color(color)
+        self.end_limit_color_pick()
 
     ### COLORING METHODS ###
 
@@ -973,11 +994,18 @@ class ImageColorer(MaskTools, QtCore.QObject):
         return QPointF(x, y)
 
     def start_color_drawing(self, event):
-        # self.is_currently_drawing = True
-        
+        if self.data_handler.image_matrix is None:
+            return
         # the image pixel under the mouse; the round pen tip is stamped there (Brush)
-        self.stroke = Brush.Stroke(self.pen_size, self._pixel_under(event))
+        layer = self._overlay_layer() if self.eraser_on else None
+        self.stroke = Brush.Stroke(self.pen_size, self._pixel_under(event), self._drawable_pixels(layer))
         self.current_path = self.stroke.path()
+        if self.eraser_on:
+            # preview: the overlays merged into pixmaps in which the stroke is cleared; applied on release
+            self._erase_preview = self._replace_overlays_action(layer)
+            self._erase_preview.redo()
+            self._update_erase_preview()
+            return
 
         # in the clip layer of the image item: they move with it and are cut at the image edge
         self.temp_path_item = QGraphicsPathItem(self.current_path,
@@ -986,31 +1014,118 @@ class ImageColorer(MaskTools, QtCore.QObject):
         self.temp_path_item.setBrush(self.pixel_pen.brush())
         self.temp_path_item.erases = self.erasing
         self.temp_path_item.setZValue(10) # Layer above image
-        
-        # self.gui.image_scene.addItem(self.temp_path_item)
 
         # Add to vector stack for Undo
         self.data_handler.active_color_overlays.append(self.temp_path_item)
 
     def drag_color_drawing(self, event):
-        if self.temp_path_item and self.stroke is not None:
-            if self.stroke.line_to(self._pixel_under(event)):  # (nothing new on the same pixel)
-                self.current_path = self.stroke.path()
+        if self.stroke is not None and self.stroke.line_to(self._pixel_under(event)):  # (nothing new on the same pixel)
+            self.current_path = self.stroke.path()
+            if self._erase_preview is not None:
+                self._update_erase_preview()
+            elif self.temp_path_item is not None:
                 self.temp_path_item.setPath(self.current_path)
 
     def stop_color_drawing(self, event):
-        if self.temp_path_item is not None:
-            if self.undo_manager:
-                action = ColorOverlayAction(
-                    [self.temp_path_item],
-                    self.gui.image_scene,
-                    self.data_handler.active_color_overlays,
-                    description="Brush Stroke"
-                )
-                self.undo_manager.push_action(action)
-            self.temp_path_item = None
-            self.current_path = None
-            self.stroke = None
+        stroke, item = self.stroke, self.temp_path_item
+        self.stroke = self.temp_path_item = self.current_path = None
+        if self._erase_preview is not None:
+            self._erase_preview.undo()  # back to the original overlays
+            self._erase_preview = None
+            self.erase_overlays(Brush.region_mask(stroke.region, *self.data_handler.image_matrix.shape[:2]),
+                                "Erase Stroke")
+        elif item is not None:
+            if stroke is not None and stroke.region.isEmpty():  # draw mode: no pixel was allowed
+                self.data_handler.active_color_overlays.remove(item)
+                self.gui.image_scene.removeItem(item)
+            elif self.undo_manager:
+                self.undo_manager.push_action(ColorOverlayAction(
+                    [item], self.gui.image_scene, self.data_handler.active_color_overlays,
+                    description="Brush Stroke"))
+
+    def _drawable_pixels(self, layer=None):
+        """Draw mode: bool mask of the pixels the pen may paint (None = all). The limit colour is compared with
+        the image; for the eraser with the overlays (layer, see _overlay_layer)."""
+        mode = self.draw_mode_combobox.currentText()
+        if mode == "Regular":
+            return None
+        source = self.data_handler.image_matrix if layer is None else layer
+        on_color = np.all(source == np.asarray(self.draw_limit_picker.color), axis=2)
+        return on_color if mode == "Only on" else ~on_color
+
+    ### ERASER: removes pending colour overlays, never the image ###
+
+    def _overlay_layer(self):
+        """The pending colour overlays as seen from above: int16 RGBA (H, W, 4), image_doc.TRANSPARENT where they
+        make the image transparent, NO_OVERLAY where there is none."""
+        h, w = self.data_handler.image_matrix.shape[:2]
+        images = []
+        for transparent in (False, True):  # the painted pixels, then the ones that become transparent
+            image = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+            image.fill(0)
+            painter = QPainter(image)
+            for item in self.data_handler.active_color_overlays:
+                self._paint_overlay(painter, item, cut_out=getattr(item, "erases", False) != transparent)
+            painter.end()
+            images.append(self._qimage_to_rgba(image))
+        layer = np.full((h, w, 4), self.NO_OVERLAY, np.int16)
+        painted, transparent = images[0][..., 3] > 127, images[1][..., 3] > 127
+        layer[painted] = images[0][painted]
+        layer[painted, 3] = 255
+        layer[transparent] = image_doc.TRANSPARENT
+        return layer
+
+    def _replace_overlays_action(self, layer):
+        """Undo action that exchanges the pending overlays for the content of `layer` (not done yet)."""
+        before = [(item, item.parentItem()) for item in self.data_handler.active_color_overlays]
+        after = []
+        for alpha in (255, 0):
+            mask = layer[..., 3] == alpha
+            if mask.any():
+                colors = layer.clip(0, 255).astype(np.uint8) if alpha else self._checker_rgba(*mask.shape)
+                item = self._create_overlay_from_mask(mask, colors, erases=alpha == 0)
+                self.gui.image_scene.removeItem(item)  # shown by the action
+                after.append((item, self.gui.image_item))
+        return ReplaceOverlaysAction(self.gui.image_scene, self.data_handler.active_color_overlays, before, after)
+
+    def _update_erase_preview(self):
+        for item, _ in self._erase_preview.after:
+            pixmap = item.pixmap()
+            item.setPixmap(QPixmap())  # (the only reference now: painting does not copy it)
+            painter = QPainter(pixmap)
+            painter.translate(-item.offset())
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+            painter.fillPath(self.current_path, QColor("black"))
+            painter.end()
+            item.setPixmap(pixmap)
+
+    def erase_overlays(self, mask, description="Erase Overlays"):
+        """Remove the pending colour overlays on the pixels of a bool mask (one undo step)."""
+        layer = self._overlay_layer()
+        mask = mask & (layer[..., 3] != self.NO_OVERLAY)
+        if not mask.any():
+            return
+        layer[mask] = self.NO_OVERLAY
+        if self.contours_visible:  # the shown contours are ordinary overlay pixels from now on (as when imprinted)
+            self.contours_visible = False
+            self.contour_overlay_item = None
+            self._remove_contour_warnings()
+            self.draw_contour_button.setChecked(False)
+        action = self._replace_overlays_action(layer)
+        action.description = description
+        action.redo()
+        if self.undo_manager:
+            self.undo_manager.push_action(action)
+
+    def _region_at(self, x, y):
+        """Where fill / replace may work when (x, y) is clicked: inside the clicked mask, outside of all masks if
+        the background was clicked, None (everywhere) without masks."""
+        for mask in self.data_handler.masks_list:
+            if mask[y, x] == 1:
+                return mask == 1
+        if self.data_handler.masks_list:
+            return self.get_background_mask() == 1
+        return None
 
     def _pixel_under(self, event):
         """Image pixel (x, y) under the mouse of a canvas event."""
@@ -1030,22 +1145,23 @@ class ImageColorer(MaskTools, QtCore.QObject):
         h, w = image_matrix.shape[:2]
         if not (0 <= x_image < w and 0 <= y_image < h):
             return
+        region = self._region_at(x_image, y_image)
+        if self.eraser_on:
+            layer = self._overlay_layer()
+            overlays = layer[..., 3] != self.NO_OVERLAY
+            if overlays[y_image, x_image]:
+                # the fill modes on the overlays; "Fill Lines" needs a fill colour, the eraser has none
+                self.erase_overlays(fill.fill_region(
+                    layer, (x_image, y_image), "Regular" if mode == "Fill Lines" else mode,
+                    tolerance=self.flood_fill_parameter_value, limit_color=self.fill_limit_picker.color,
+                    region=overlays if region is None else overlays & region, contour_mask=self.contour_mask), "Erase Area")
+            return
         if np.array_equal(image_matrix[y_image, x_image], self.active_color):
             return  # already the fill colour
 
-        # the fill stays inside the clicked mask, or outside of all masks if clicked on the background
-        region = None
-        for mask in self.data_handler.masks_list:
-            if mask[y_image, x_image] == 1:
-                region = mask == 1
-                break
-        else:
-            if self.data_handler.masks_list:
-                region = self.get_background_mask() == 1
-
         color_mask = fill.fill_region(
             image_matrix, (x_image, y_image), mode, tolerance=self.flood_fill_parameter_value,
-            fill_color=self.active_color, limit_color=self.limit_color, region=region, contour_mask=self.contour_mask)
+            fill_color=self.active_color, limit_color=self.fill_limit_picker.color, region=region, contour_mask=self.contour_mask)
 
         # create overlay and add to stack
         if np.any(color_mask):
@@ -1075,32 +1191,15 @@ class ImageColorer(MaskTools, QtCore.QObject):
         x_image, y_image = self.data_handler.canvas_to_image_coords(x_canvas, y_canvas)
         if not (0 <= x_image < w and 0 <= y_image < h): return
 
-        # Identify target color (RGB)
-        target_color = image_matrix[y_image, x_image].copy() 
-
-        #see if there are any masks and if the clicked pixel is inside one
-        active_mask = None
-        mask_matrix = np.full(image_matrix.shape, -1, dtype=np.int16)  # use signed sentinel so white pixels do not collide with invalid marker
-        for color_mask in self.data_handler.masks_list:
-            # if np.isnan(mask[y_img, x_img][0])==False:
-            if color_mask[y_image, x_image] == 1:
-                # Clicked inside a mask, do not replace color
-                active_mask = color_mask
-                mask_matrix[active_mask == 1] = image_matrix[active_mask == 1]
-                break
-
-        if active_mask is None:
-            if self.data_handler.masks_list:
-                active_mask = self.get_background_mask()
-                mask_matrix[active_mask == 1] = image_matrix[active_mask == 1]
-            else:
-                mask_matrix = image_matrix
-
-
-        # Create color_mask: which pixels are equal to the target color?
-        # np.all checks over the last axis (Color Channels)
-        # We compare only the first 3 channels (RGB), ignoring alpha
-        color_mask = np.all(mask_matrix == target_color, axis=2)
+        # all pixels of the clicked colour (RGBA), of the overlays with the eraser
+        source = self._overlay_layer() if self.eraser_on else image_matrix
+        color_mask = np.all(source == source[y_image, x_image], axis=2)
+        region = self._region_at(x_image, y_image)
+        if region is not None:
+            color_mask &= region
+        if self.eraser_on:
+            self.erase_overlays(color_mask, "Erase Color")
+            return
 
         # Create overlay
         if np.any(color_mask):
@@ -1170,9 +1269,10 @@ class ImageColorer(MaskTools, QtCore.QObject):
             )
             self.undo_manager.push_action(action)
 
-    def _create_overlay_from_mask(self, mask_boolean):
+    def _create_overlay_from_mask(self, mask_boolean, colors=None, erases=None):
         """
         Efficiently converts a boolean mask (H, W) into a QGraphicsPixmapItem overlay.
+        colors: RGBA (H, W, 4) of the pixels instead of the active colour, then with erases.
         """
         # P6.5: the pixmap only covers the bounding box of the mask (placed there via setOffset)
         rows, cols = np.flatnonzero(mask_boolean.any(axis=1)), np.flatnonzero(mask_boolean.any(axis=0))
@@ -1185,7 +1285,10 @@ class ImageColorer(MaskTools, QtCore.QObject):
         rgba_overlay = np.zeros((h, w, 4), dtype=np.uint8)
 
         # 2./3. Only set pixels where the mask is True; transparent colour shows a checkerboard and erases on imprint
-        if self.erasing:
+        erases = self.erasing if erases is None else erases
+        if colors is not None:
+            rgba_overlay[mask_boolean] = colors[y0:y1, x0:x1][mask_boolean]
+        elif erases:
             rgba_overlay[mask_boolean] = self._checker_rgba(y1, x1)[y0:y1, x0:x1][mask_boolean]  # pattern aligned to the image
         else:
             rgba_overlay[mask_boolean] = self.active_color
@@ -1195,10 +1298,12 @@ class ImageColorer(MaskTools, QtCore.QObject):
         overlay_img = QImage(rgba_overlay.data, w, h, QImage.Format.Format_RGBA8888)
         
         # 5. Create QGraphicsItem as child of image item
-        pixmap_item = QGraphicsPixmapItem(QPixmap.fromImage(overlay_img), self.gui.image_item)
+        # (keeps its alpha channel although every pixel may be opaque: the eraser preview clears pixels in it)
+        pixmap_item = QGraphicsPixmapItem(
+            QPixmap.fromImage(overlay_img, QtCore.Qt.ImageConversionFlag.NoOpaqueDetection), self.gui.image_item)
         pixmap_item.setOffset(float(x0), float(y0))
         pixmap_item.setZValue(10) # Above background
-        pixmap_item.erases = self.erasing
+        pixmap_item.erases = erases
         return pixmap_item
 
     def imprint_color_overlays(self):
@@ -1257,7 +1362,10 @@ class ImageColorer(MaskTools, QtCore.QObject):
 
     @staticmethod
     def _pixmap_to_rgba(pixmap):
-        image = pixmap.toImage()
+        return ImageColorer._qimage_to_rgba(pixmap.toImage())
+
+    @staticmethod
+    def _qimage_to_rgba(image):
         if image.format() != QImage.Format.Format_RGBA8888:
             image = image.convertToFormat(QImage.Format.Format_RGBA8888)
         width, height = image.width(), image.height()
@@ -1274,39 +1382,31 @@ class ImageColorer(MaskTools, QtCore.QObject):
         painter = QPainter(result_pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         for item in overlay_items:
-            erases = getattr(item, "erases", False)
-            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut if erases
-                                       else QPainter.CompositionMode.CompositionMode_SourceOver)
-            if isinstance(item, QGraphicsPathItem):
-                painter.setPen(item.pen())
-                painter.setBrush(item.brush())  # pen strokes are filled pixel regions (Brush)
-                painter.drawPath(item.path())
-                painter.setBrush(QBrush())
-            elif isinstance(item, QGraphicsPixmapItem):
-                draw_point = (item.pos() + item.offset()).toPoint()
-                painter.drawPixmap(draw_point, item.pixmap())
-                
-            #this is text and geometries that do not have a direct painter method, but implement a custom one
-            elif hasattr(item, 'paint_to_painter'):
-                painter.save()
-                painter.translate(item.pos())
-                painter.setTransform(item.transform(), True)
-                item.paint_to_painter(painter)
-                painter.restore()
-            else:
-                # Fall back to a generic scene render if no direct painter method exists.
-                try:
-                    painter.save()
-                    painter.translate(item.pos())
-                    painter.setTransform(item.transform(), True)
-                    if hasattr(item, 'paint'):
-                        item.paint(painter, None, None)
-                    painter.restore()
-                except Exception:
-                    pass
-
+            self._paint_overlay(painter, item, cut_out=getattr(item, "erases", False))
         painter.end()
         return result_pixmap
+
+    @staticmethod
+    def _paint_overlay(painter, item, cut_out):
+        """Paint one overlay in image pixels; cut_out: remove its pixels from the target instead."""
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut if cut_out
+                                   else QPainter.CompositionMode.CompositionMode_SourceOver)
+        if isinstance(item, QGraphicsPathItem):
+            painter.setPen(item.pen())
+            painter.setBrush(item.brush())  # pen strokes are filled pixel regions (Brush)
+            painter.drawPath(item.path())
+            painter.setBrush(QBrush())
+        elif isinstance(item, QGraphicsPixmapItem):
+            painter.drawPixmap((item.pos() + item.offset()).toPoint(), item.pixmap())
+        else:  # text and geometries: they paint themselves, in their own coordinates
+            painter.save()
+            painter.translate(item.pos())
+            painter.setTransform(item.transform(), True)
+            if hasattr(item, 'paint_to_painter'):
+                item.paint_to_painter(painter)
+            else:
+                item.paint(painter, None, None)
+            painter.restore()
 
     def restore_uncolored_image(self):
         if self.data_handler.active_color_overlays:

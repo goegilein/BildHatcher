@@ -27,9 +27,15 @@ python main.py
   Automation); clicking the active group again closes the panel. Next to it, the rotated buttons show or hide
   the sections of that group – several can be open. The selection is remembered.
 - **Hotkeys** (over the main window, not while typing in a field): `D` draw, `F` fill, `R` replace,
-  `P` pick a colour from the image, `C` more colours, `T` transparent. They work with the panel closed.
+  `P` pick a colour from the image, `C` more colours, `T` transparent, `E` erase. They work with the
+  panel closed.
 - **Tool wheel:** hold the right mouse button over the image, move to a tool, release. A short right click
   keeps the wheel open; click a tool (centre or `Esc` closes).
+- **Draw modes:** *Regular* paints everywhere, *Only on* only on one colour of the image, *All but* everywhere
+  except on it. Painted colours that are not imprinted yet do not count. The settings below the tools belong to
+  the tool whose icon they show (gold bottom edge on its button); they stay when the tool is switched off.
+- **Erase** is chosen like a colour; draw, fill and replace then remove painted colours that are not imprinted
+  yet (image, texts, shapes and lifted masks stay). The fill and draw modes then look at the painted colours.
 - **Touchscreen mode** (*Modes*): on the canvas, fingers only move (one finger) and zoom (two fingers) the image;
   everything that edits it needs the pen (or the mouse). Buttons, menus and drop-downs take both. The hand resting
   on the screen is ignored while the pen is in use.

@@ -141,6 +141,35 @@ class ColorOverlayAction(Action):
             self.extra_redo()
 
 
+class ReplaceOverlaysAction(Action):
+    """Pending colour overlays were exchanged for others (eraser); undo / redo swap them."""
+
+    def __init__(self, scene, overlays, before, after, description="Erase Overlays"):
+        """before / after: [(item, parent)]; overlays: the list of pending overlays they belong to."""
+        super().__init__(description)
+        self.scene, self.overlays, self.before, self.after = scene, overlays, before, after
+
+    def _swap(self, old, new):
+        if any(item not in self.overlays for item, _ in old):
+            return  # discarded in the meantime: do not bring the others back
+        for item, _ in old:
+            if item.scene() is not None:
+                self.scene.removeItem(item)
+        for item, parent in new:
+            if parent is not None:
+                item.setParentItem(parent)
+            elif item.scene() is None:
+                self.scene.addItem(item)
+        gone = [item for item, _ in old]
+        self.overlays[:] = [item for item, _ in new] + [item for item in self.overlays if item not in gone]
+
+    def undo(self):
+        self._swap(self.after, self.before)
+
+    def redo(self):
+        self._swap(self.before, self.after)
+
+
 class ImprintColorOverlaysAction(Action):
     """
     Action that tracks imprinting color overlay items into the background pixel matrix.
