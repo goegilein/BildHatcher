@@ -18,6 +18,7 @@ from collections import defaultdict
 import logging
 from core import image_doc
 from core.image_doc import ImageDocument
+from TouchInput import TouchInput
 from core import hatch_masks
 
 log = logging.getLogger(__name__)
@@ -851,9 +852,8 @@ class ImageMover(QtCore.QObject):
         self.data_handler.image_shape_changed_callback_list.append(self.load_image_center)
         self.data_handler.add_image_resized_callback(self.reset_image_center_to_current)
 
-        # Touchscreen support hook
-        self.touch_screen_mode = False
-        self._in_multitouch_gesture = False
+        # Touchscreen mode: fingers move / zoom, the pen edits
+        self.touch_input = TouchInput(self.image_canvas, self.event_handler, self.zoom_spinbox.value, self.set_zoom)
         self.actionTouchscreen_Mode = getattr(gui, "actionTouchscreen_Mode", None)
         if self.actionTouchscreen_Mode:
             self.actionTouchscreen_Mode.setCheckable(True)
@@ -863,20 +863,22 @@ class ImageMover(QtCore.QObject):
         self.event_handler.add_canvas_event_callback(self.trigger_canvas_event)
 
     def set_touch_screen_mode(self, enabled):
-        self.touch_screen_mode = enabled
-        self.image_canvas.viewport().setAttribute(QtCore.Qt.WidgetAttribute.WA_AcceptTouchEvents, enabled)
-        if not enabled:
-            self._in_multitouch_gesture = False
-        # (P10.6: the spin box arrows are always visible – set in the .ui)
+        self.touch_input.set_enabled(enabled)
 
+    def set_zoom(self, value):
+        """Zoom of the canvas in percent (limited to the allowed range)."""
+        if self.updating_scaling:
+            return
+        self.updating_scaling = True
+        value = self.clamp_zoom_value(round(value))
+        self.zoom_spinbox.setValue(value)
+        self.zoom_slider.setValue(value)
+        self.apply_scene_zoom()
+        self.updating_scaling = False
 
     def trigger_canvas_event(self, event):
         if event.type() == QtCore.QEvent.Type.MouseButtonRelease and event.button() == QtCore.Qt.MouseButton.LeftButton:
             self.data_handler.update_scene_rect()  # an overlay may have been dropped beside the image
-        if event.type() in (QtCore.QEvent.Type.TouchBegin, QtCore.QEvent.Type.TouchUpdate, QtCore.QEvent.Type.TouchEnd):
-            if self.touch_screen_mode:
-                return self.handle_touch_event(event)
-
         if event.type() == QtCore.QEvent.Type.MouseButtonPress and event.button() == QtCore.Qt.MouseButton.MiddleButton:
             self.start_drag(event)
         elif event.type() == QtCore.QEvent.Type.MouseMove and event.buttons() == QtCore.Qt.MouseButton.MiddleButton:
@@ -898,63 +900,6 @@ class ImageMover(QtCore.QObject):
     def clamp_zoom_value(self, value):
         max_zoom = self.get_current_max_zoom()
         return max(1, min(max_zoom, int(value)))
-
-    def handle_touch_event(self, event):
-        points = event.points()
-        active_points = [p for p in points if p.state() != QtGui.QEventPoint.State.Released]
-        
-        if len(active_points) == 2:
-            self._in_multitouch_gesture = True
-            if event.type() == QtCore.QEvent.Type.TouchUpdate:
-                p1, p2 = active_points[0], active_points[1]
-                pos1, pos2 = p1.position(), p2.position()
-                last_pos1, last_pos2 = p1.lastPosition(), p2.lastPosition()
-                
-                # Calculate distance
-                dx = pos1.x() - pos2.x()
-                dy = pos1.y() - pos2.y()
-                curr_dist = (dx*dx + dy*dy) ** 0.5
-                
-                ldx = last_pos1.x() - last_pos2.x()
-                ldy = last_pos1.y() - last_pos2.y()
-                last_dist = (ldx*ldx + ldy*ldy) ** 0.5
-                
-                # Calculate center
-                curr_center_x = (pos1.x() + pos2.x()) / 2.0
-                curr_center_y = (pos1.y() + pos2.y()) / 2.0
-                last_center_x = (last_pos1.x() + last_pos2.x()) / 2.0
-                last_center_y = (last_pos1.y() + last_pos2.y()) / 2.0
-                
-                # Pan
-                delta_x = curr_center_x - last_center_x
-                delta_y = curr_center_y - last_center_y
-                
-                h_bar = self.image_canvas.horizontalScrollBar()
-                v_bar = self.image_canvas.verticalScrollBar()
-                h_bar.setValue(int(round(h_bar.value() - delta_x)))
-                v_bar.setValue(int(round(v_bar.value() - delta_y)))
-                
-                # Zoom
-                if last_dist > 0.1 and abs(curr_dist - last_dist) > 0.1:
-                    scale_factor = curr_dist / last_dist
-                    if not self.updating_scaling:
-                        self.updating_scaling = True
-                        new_value = int(round(self.zoom_spinbox.value() * scale_factor))
-                        new_value = self.clamp_zoom_value(new_value)
-                        self.zoom_spinbox.setValue(new_value)
-                        self.zoom_slider.setValue(new_value)
-                        self.apply_scene_zoom()
-                        self.updating_scaling = False
-            event.accept()
-            return True
-            
-        if getattr(self, '_in_multitouch_gesture', False):
-            if event.type() == QtCore.QEvent.Type.TouchEnd or len(active_points) == 0:
-                self._in_multitouch_gesture = False
-            event.accept()
-            return True
-            
-        return False
 
     def start_drag(self, event):
         self.image_canvas.setCursor(QtCore.Qt.CursorShape.ClosedHandCursor)
