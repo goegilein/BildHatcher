@@ -39,6 +39,11 @@ python main.py
 - **Touchscreen mode** (*Modes*): on the canvas, fingers only move (one finger) and zoom (two fingers) the image;
   everything that edits it needs the pen (or the mouse). Buttons, menus and drop-downs take both. The hand resting
   on the screen is ignored while the pen is in use.
+- **Autosort** (*Image Editing > Sort*) moves the colour clusters (connected areas of one colour) together so they
+  need as little room as possible: at least *Min. spacing* apart, together not higher than *Total max. height*; the
+  image only gets wider if necessary. Clusters are not turned. The result is a new image in the list. More than 10
+  colours or clusters below 10 pixels are refused, more than 5 colours or clusters below 20 pixels only after a
+  question.
 - Undo / redo: `Ctrl+Z` / `Ctrl+Y`.
 
 ## Tests
@@ -66,9 +71,10 @@ UPDATE_GOLDEN=1 python -m pytest tests/test_characterization.py
 | `Tools.py` | Hotkeys, active-tool indicator, tool wheel and canvas cursors (pen outline) for the colour tools |
 | `icons.py` | Pictograms for the code-built parts; the icons live in `GUI_Files/icons/<meaning>.svg` (origins and licences: `GUI_Files/icons/SOURCES.md`) |
 | `theme.py` | The app's look ("Atelier", after piupulaser.de), dark or bright (*Modes > Bright Mode*, remembered): renders `GUI_Files/styles/atelier.qss` with the mode's palette, loads the fonts, switches pictograms and code-drawn colours at run time |
-| `core/` | Processing without Qt: `image_doc` (RGBA image model), `hatching` (hatch patterns), `smart_hatch` (clusters: connected areas of a colour), `approach` (backlash: first line of every meander sweep), `fill` (flood fill), `toolpath` (layer/polyline model), `postprocess` (process blocks, drive modes), `gcode`, `job_info`, `machine` (machine profiles) |
+| `core/` | Processing without Qt: `image_doc` (RGBA image model), `hatching` (hatch patterns), `smart_hatch` (clusters: connected areas of a colour), `approach` (backlash: first line of every meander sweep), `fill` (flood fill), `autosort` (packs colour clusters), `toolpath` (layer/polyline model), `postprocess` (process blocks, drive modes), `gcode`, `job_info`, `machine` (machine profiles) |
 | `ImageControlling.py` | Image list, load/save, size, rotate/mirror/crop, upscaling, zoom/pan |
 | `ImageEditing.py` | Adjustments, quantization, painting/fill, contours |
+| `AutoSort.py` | Sort section: packs the colour clusters (Autosort) |
 | `Masks.py` | Mask drawing, editing and moving |
 | `ColorProfile.py` / `Preferences.py` | Active colour-database profile / remembered settings (`preferences.json`) |
 | `TextandGeometries.py` | Text and geometry overlays |
