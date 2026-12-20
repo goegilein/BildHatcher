@@ -38,7 +38,7 @@ python main.py
   yet (image, texts, shapes and lifted masks stay). The fill and draw modes then look at the painted colours.
 - **Touchscreen mode** (*Modes*): on the canvas, fingers only move (one finger) and zoom (two fingers) the image;
   everything that edits it needs the pen (or the mouse). Buttons, menus and drop-downs take both. The hand resting
-  on the screen is ignored while the pen is in use.
+  on the screen is ignored while the pen is in use. Remembered.
 - **Autosort** (*Image Editing > Sort*) moves the colour clusters (connected areas of one colour) together so they
   need as little room as possible: turned as needed and at least *Min. spacing* apart. The sorted image is never
   higher than *Total max. height* (also if the image was higher), it gets wider if necessary. The result is a new
