@@ -57,10 +57,10 @@ class BaseFunctions:
         self.actionSave_image.triggered.connect(self.save_image)
         self.actionNew_Blank = gui.actionNew_Blank
         self.actionNew_Blank.triggered.connect(self.open_new_blank)
-        # Images without alpha channel: treat pure white as transparent background (default on, Q4)
+        # Images without alpha channel: treat pure white as transparent background (default off)
         self.action_white_is_background = QtGui.QAction("Load: Pure White as Transparent", gui)
         self.action_white_is_background.setCheckable(True)
-        self.action_white_is_background.setChecked(True)
+        self.action_white_is_background.setChecked(False)
         gui.settings_menu.addAction(self.action_white_is_background)  # P9.2: a setting, only in the Settings menu
         # replaces the old white thresholds of hatching/parsing/plotting (mean RGB > threshold -> background);
         # P9.2: reached through the image operations, not the File menu
