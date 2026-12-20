@@ -26,7 +26,7 @@ def test_panel_groups_after_the_move():
     assert list(MainLayout.GROUPS) == ["Image Editing", "Hatching", "Automation"]
     icon, entries = MainLayout.GROUPS["Image Editing"]
     assert icon == "group-image-edit"
-    assert [e[0] for e in entries] == ["Adjust", "Color", "Masks", "Text and Shapes"]
+    assert [e[0] for e in entries] == ["Adjust", "Color", "Masks", "Text and Shapes", "Sort"]
     every = [e[2] for _, entries in MainLayout.GROUPS.values() for e in entries]
     assert "images_frame" not in every and "size_frame" not in every
 

@@ -2733,6 +2733,158 @@ QPushButton[styleClass="SectionTab"]:checked {
              </widget>
             </item>
             <item>
+             <widget class="QGroupBox" name="sort_frame">
+              <property name="title">
+               <string/>
+              </property>
+              <property name="styleClass" stdset="0">
+               <string>outsideFrame</string>
+              </property>
+              <layout class="QVBoxLayout" name="sort_outer_layout">
+               <property name="spacing">
+                <number>0</number>
+               </property>
+               <property name="leftMargin">
+                <number>0</number>
+               </property>
+               <property name="topMargin">
+                <number>0</number>
+               </property>
+               <property name="rightMargin">
+                <number>0</number>
+               </property>
+               <property name="bottomMargin">
+                <number>0</number>
+               </property>
+               <item>
+                <widget class="QGroupBox" name="inside_sort_frame">
+                 <property name="title">
+                  <string>Sort</string>
+                 </property>
+                 <property name="styleClass" stdset="0">
+                  <string>insideFrame</string>
+                 </property>
+                 <layout class="QGridLayout" name="sort_layout" columnstretch="0,1">
+                  <property name="horizontalSpacing">
+                   <number>4</number>
+                  </property>
+                  <property name="verticalSpacing">
+                   <number>4</number>
+                  </property>
+                  <item row="0" column="0">
+                   <widget class="QLabel" name="sort_spacing_label">
+                    <property name="text">
+                     <string>Min. spacing</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="0" column="1">
+                   <widget class="QDoubleSpinBox" name="sort_spacing_spinbox">
+                    <property name="sizePolicy">
+                     <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+                      <horstretch>0</horstretch>
+                      <verstretch>0</verstretch>
+                     </sizepolicy>
+                    </property>
+                    <property name="toolTip">
+                     <string>Smallest distance between two color clusters</string>
+                    </property>
+                    <property name="suffix">
+                     <string> mm</string>
+                    </property>
+                    <property name="decimals">
+                     <number>2</number>
+                    </property>
+                    <property name="minimum">
+                     <double>0.000000000000000</double>
+                    </property>
+                    <property name="maximum">
+                     <double>10000.000000000000000</double>
+                    </property>
+                    <property name="singleStep">
+                     <double>0.100000000000000</double>
+                    </property>
+                    <property name="value">
+                     <double>1.000000000000000</double>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="0">
+                   <widget class="QLabel" name="sort_max_height_label">
+                    <property name="text">
+                     <string>Total max. height</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="1" column="1">
+                   <widget class="QDoubleSpinBox" name="sort_max_height_spinbox">
+                    <property name="sizePolicy">
+                     <sizepolicy hsizetype="Ignored" vsizetype="Fixed">
+                      <horstretch>0</horstretch>
+                      <verstretch>0</verstretch>
+                     </sizepolicy>
+                    </property>
+                    <property name="toolTip">
+                     <string>The usable height: the sorted image is never higher than this (a higher image is cut to it), it gets wider if necessary</string>
+                    </property>
+                    <property name="suffix">
+                     <string> mm</string>
+                    </property>
+                    <property name="decimals">
+                     <number>2</number>
+                    </property>
+                    <property name="minimum">
+                     <double>0.100000000000000</double>
+                    </property>
+                    <property name="maximum">
+                     <double>10000.000000000000000</double>
+                    </property>
+                    <property name="singleStep">
+                     <double>1.000000000000000</double>
+                    </property>
+                    <property name="value">
+                     <double>100.000000000000000</double>
+                    </property>
+                   </widget>
+                  </item>
+                  <item row="2" column="0" colspan="2">
+                   <widget class="QPushButton" name="autosort_button">
+                    <property name="toolTip">
+                     <string>Move the color clusters (connected areas of one color) together so they need as little room as possible. They are turned as needed. The result is a new image</string>
+                    </property>
+                    <property name="text">
+                     <string>Autosort</string>
+                    </property>
+                    <property name="icon">
+                     <iconset>
+                      <normaloff>icons/autosort.svg</normaloff>
+                      <normalon>icons/autosort.svg</normalon>
+                     </iconset>
+                    </property>
+                    <property name="iconSize">
+                     <size>
+                      <width>20</width>
+                      <height>20</height>
+                     </size>
+                    </property>
+                    <property name="minimumSize">
+                     <size>
+                      <width>0</width>
+                      <height>30</height>
+                     </size>
+                    </property>
+                    <property name="styleClass" stdset="0">
+                     <string>PrimaryButton</string>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+            </item>
+            <item>
              <widget class="QGroupBox" name="image_color_frame">
               <property name="styleSheet">
                <string notr="true"/>

@@ -22,6 +22,7 @@ GROUPS = {
         ("Color", "Color image: paint, fill, contours, clean up", "image_color_frame"),
         ("Masks", "Mask drawing", "draw_mask_groupbox"),
         ("Text and Shapes", "Text and geometries", "tg_frame"),
+        ("Sort", "Sort: move the color clusters together so they need as little room as possible", "sort_frame"),
     ]),
     "Hatching": ("group-hatching", [
         ("Hatch", "Image hatching and contours / outlines", "hatch_frame"),

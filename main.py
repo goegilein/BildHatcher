@@ -24,6 +24,7 @@ import AutomatedProcessing
 import EventHandling
 import TextandGeometries
 import Cutting
+import AutoSort
 import Clustering
 import Puzzler
 from PathManager import get_gui_file_path, get_base_dir, USER_DIR
@@ -137,6 +138,7 @@ def create_components(gui):
     Clustering.build_section(gui)  # hatch masks for Smart Hatching (Hatching group)
     c.clustering = Clustering.ClusteringManager(c.data_handler, gui, c.event_handler, c.image_hatcher)
     Puzzler.build_section(gui)  # a puzzle over the whole image, cut by the laser (Hatching group)
+    c.auto_sorter = AutoSort.AutoSorter(c.data_handler, gui, c.image_controller)
     c.puzzler = Puzzler.PuzzlerManager(c.data_handler, gui, c.image_hatcher)
     c.hatch_line_plotter = Plotting.HatchLinePlotter(c.data_handler, gui)
     c.test_structure = TestStructures.Teststructures(c.data_handler, gui)

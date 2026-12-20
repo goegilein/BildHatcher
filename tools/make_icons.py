@@ -559,6 +559,13 @@ def clusters():
                line([(12.5, 11.5), (12.5, 22.5)], MASK, 1.6, DASH))
 
 
+def autosort():
+    """Shapes of different size packed closely into a strip."""
+    return svg(rect(2, 3.5, 20, 17, PAPER, INK, 1.5, 1), rect(4, 5.5, 6.4, 8, RED, INK, 1.1, 0.6),
+               rect(4, 15, 6.4, 3.6, SUN, INK, 1.1, 0.6), circle(15.8, 9.3, 3.8, BLUE, INK, 1.1),
+               rect(12, 14.6, 8, 4, GREEN, INK, 1.1, 0.6))
+
+
 # --- Puzzler: a jigsaw piece (knob on top and right, a dent at the bottom) ---
 PIECE = ("M 0 3 L 4 3 C 3 0 9 0 8 3 L 12 3 L 12 7 C 15 6 15 12 12 11 L 12 15 L 8 15 C 9 12 3 12 4 15 "
          "L 0 15 Z")  # 15 x 15 units
@@ -998,6 +1005,7 @@ ICONS = {
     "group-image-edit": image_edit,
     "image-size": image_size,
     "clusters": clusters,
+    "autosort": autosort,
     "puzzle-new": lambda: svg(piece((1.5, 4), 1.1), sparkle(18.5, 18, 4.4)),
     "puzzle-delete": lambda: svg(piece((1.5, 2), 1.1), CROSS),
     "puzzle-export": puzzle_export,

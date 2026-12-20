@@ -120,3 +120,4 @@ Licences: Fluent Emoji Flat © Microsoft, MIT · Flat Color Icons © Icons8, MIT
 | mask-lift-copy | drawn for BildHatcher (tools/make_icons.py) | BildHatcher |
 | eraser | drawn for BildHatcher (tools/make_icons.py) | BildHatcher |
 | cursor-erase | drawn for BildHatcher (tools/make_icons.py) | BildHatcher |
+| autosort | drawn for BildHatcher (tools/make_icons.py) | BildHatcher |
