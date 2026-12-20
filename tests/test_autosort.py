@@ -161,7 +161,7 @@ def _squares(sizes, colors=1):
 def test_defaults_and_result_is_a_new_image(app_components, asked):
     c, image = app_components, _clean(_shapes())
     gui, dh = c.gui, c.data_handler
-    assert (gui.sort_spacing_spinbox.value(), gui.sort_max_height_spinbox.value()) == (0.5, 10)
+    assert (gui.sort_spacing_spinbox.value(), gui.sort_max_height_spinbox.value()) == (1, 100)
     load_image(c, image, ppm=4.0)
     gui.sort_max_height_spinbox.setValue(30)  # the image is 100 mm high
     gui.autosort_button.click()
@@ -177,6 +177,7 @@ def test_the_image_gets_as_wide_as_needed(app_components, asked):
     image = np.zeros((60, 60, 4), np.uint8)
     image[:30, :30], image[30:, :30], image[:30, 30:], image[30:, 30:] = *COLORS, (9, 9, 9, 255)
     load_image(app_components, image, ppm=4.0)  # squares of 7.5 mm
+    app_components.gui.sort_max_height_spinbox.setValue(10)
     app_components.gui.autosort_button.click()
     h, w = app_components.data_handler.image_matrix.shape[:2]
     assert h == 40 and 120 < w <= 140
@@ -196,6 +197,7 @@ def test_error_only_if_no_direction_fits(app_components, asked):
     gui, image = app_components.gui, np.zeros((100, 70, 4), np.uint8)
     image[10:91, 10:60] = COLORS[0]  # 81 x 50 px = 20.25 x 12.5 mm
     load_image(app_components, image, ppm=4.0)
+    gui.sort_max_height_spinbox.setValue(10)
     gui.autosort_button.click()
     assert asked[0][0] == "warning" and "Set at least 12.5 mm" in asked[0][1]
     gui.sort_max_height_spinbox.setValue(12.5)
