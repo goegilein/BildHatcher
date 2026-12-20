@@ -5,6 +5,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 import Brush
 import Tools
 from test_characterization import load_image, make_test_image
+from test_round_pen import stroke_pixels
 
 
 def _footprint_pixels(x, y, width):
@@ -17,8 +18,7 @@ def _footprint_pixels(x, y, width):
 
 def test_pen_outline_matches_what_the_pen_paints():
     for width in range(1, 10):
-        stroke = Brush.Stroke(width, (10, 10))
-        assert _footprint_pixels(10, 10, width) == stroke.pixels(), width
+        assert _footprint_pixels(10, 10, width) == stroke_pixels(width, (10, 10)), width
 
 
 def test_tools_set_their_cursor_with_the_hot_spot_on_the_tip(app_components):

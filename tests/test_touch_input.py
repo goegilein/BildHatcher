@@ -111,4 +111,5 @@ def test_without_touch_mode_a_finger_still_works_like_the_mouse(canvas):
     canvas.gui.actionTouchscreen_Mode.trigger()  # off
     canvas.gui.toggle_draw_button.click()
     _mouse(canvas, Type.MouseButtonPress, FINGER)
+    _mouse(canvas, Type.MouseButtonRelease, FINGER)
     assert len(canvas.data_handler.active_color_overlays) == 1

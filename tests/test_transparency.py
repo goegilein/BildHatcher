@@ -166,8 +166,8 @@ def test_p65_overlay_covers_only_the_filled_area(app_components):
     region = np.zeros((80, 120), bool)
     region[10:20, 30:35] = True
     item = c.image_colorer._create_overlay_from_mask(region)
-    assert (item.pixmap().width(), item.pixmap().height()) == (5, 10)
-    assert (item.offset().x(), item.offset().y()) == (30, 10)
+    assert list(item.tiles) == [(0, 0)]  # memory only for the tiles with pixels
+    assert np.array_equal(item.tiles[0, 0].pixels[:80, :120] > 0, region) and (item.tiles[0, 0].pixels > 0).sum() == 50
 
 
 def test_p67_colour_region_contours(app_components):

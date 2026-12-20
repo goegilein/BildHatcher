@@ -141,6 +141,41 @@ class ColorOverlayAction(Action):
             self.extra_redo()
 
 
+class EraseOverlaysAction(Action):
+    """Pixels of pending colour overlays were erased; overlays without any pixel left are taken out of the list."""
+
+    def __init__(self, scene, overlays, removed, description="Erase Overlays"):
+        """overlays: the list of pending overlays; removed: [(overlay, what its clear_pixels returned)]."""
+        super().__init__(description)
+        self.scene, self.overlays, self.removed = scene, overlays, removed
+        self.emptied = []  # [(index, overlay, parent)], the last one first
+        self.take_out_empty()
+
+    def take_out_empty(self):
+        changed = {overlay for overlay, _ in self.removed}
+        self.emptied = []
+        for index in range(len(self.overlays) - 1, -1, -1):
+            overlay = self.overlays[index]
+            if overlay in changed and overlay.is_empty():
+                self.emptied.append((index, overlay, overlay.parentItem()))
+                self.overlays.pop(index)
+                self.scene.removeItem(overlay)
+
+    def undo(self):
+        for index, overlay, parent in reversed(self.emptied):
+            overlay.setParentItem(parent)
+            if index < len(self.overlays):
+                overlay.stackBefore(self.overlays[index])  # back to its place between the others
+            self.overlays.insert(index, overlay)
+        for overlay, pixels in self.removed:
+            overlay.put_back(pixels)
+
+    def redo(self):
+        for overlay, pixels in self.removed:
+            overlay.remove_again(pixels)
+        self.take_out_empty()
+
+
 class ImprintColorOverlaysAction(Action):
     """
     Action that tracks imprinting color overlay items into the background pixel matrix.

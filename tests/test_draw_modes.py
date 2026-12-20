@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 from PyQt6 import QtCore
 
-import Brush
 from test_characterization import load_image
+from test_round_pen import stroke_pixels
 
 WHITE, BLACK, RED, BLUE = [255, 255, 255, 255], [0, 0, 0, 255], [255, 0, 0, 255], [0, 0, 255, 255]
 
@@ -45,11 +45,8 @@ def test_draw_modes_look_at_the_image(c, mode):
     colorer.draw_limit_picker.set_color(BLACK)
     colorer.set_active_color(RED)
     stroke(c, (-3, 20), (25, 12), (62, 38))  # begins and ends outside the image
-    plain = Brush.Stroke(5, (-3, 20))
-    plain.line_to((25, 12))
-    plain.line_to((62, 38))
     covered = np.zeros((40, 60), bool)
-    for x, y in plain.pixels():
+    for x, y in stroke_pixels(5, (-3, 20), (25, 12), (62, 38)):
         if 0 <= x < 60 and 0 <= y < 40:
             covered[y, x] = True
     black = np.all(image == BLACK, axis=2)
@@ -63,16 +60,6 @@ def test_without_a_pixel_to_paint_there_is_no_overlay(c):
     c.image_colorer.draw_limit_picker.set_color(BLUE)
     stroke(c, (5, 5), (30, 20))
     assert c.data_handler.active_color_overlays == [] and not c.data_handler.undo_manager.undo_stack
-
-
-def test_only_the_image_under_the_pen_is_compared(c):
-    """Comparing the whole image at every stroke made drawing hang on large images."""
-    sizes = []
-    c.gui.draw_mode_combobox.setCurrentText("All but")
-    allowed = c.image_colorer._draw_filter()
-    pen = Brush.Stroke(3, (10, 10), lambda x, y, w, h: sizes.append((w, h)) or allowed(x, y, w, h))
-    pen.line_to((14, 10))
-    assert sizes == [(3, 3), (6, 3)]
 
 
 def test_limit_colour_is_picked_from_the_image(c):

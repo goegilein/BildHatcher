@@ -8,6 +8,15 @@ import Brush
 from test_characterization import load_image
 
 
+def stroke_pixels(width, *points):
+    """Reference: the pen tip stamped on every pixel of the line through `points`, as a set of (x, y)."""
+    tip = [(int(x) - Brush.offset(width), int(y) - Brush.offset(width)) for y, x in np.argwhere(Brush.disc(width))]
+    line = list(points[:1])
+    for a, b in zip(points, points[1:]):
+        line += Brush.line_pixels(a, b)
+    return {(x + dx, y + dy) for x, y in line for dx, dy in tip}
+
+
 def _rows(mask):
     return ["".join("#" if v else "." for v in row) for row in mask]
 
@@ -29,14 +38,12 @@ def test_pen_tip_is_as_round_as_pixels_allow():
 
 
 def test_stroke_is_the_disc_along_the_line():
-    stroke = Brush.Stroke(3, (5, 5))
-    stroke.line_to((9, 5))
+    x, y, mask = Brush.segment_mask(Brush.line_pixels((5, 5), (9, 5)), 3)
     expected = set()
-    for x in range(5, 10):
-        expected |= {(x + dx, 5 + dy) for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))}
-    assert stroke.pixels() == expected
+    for px in range(5, 10):
+        expected |= {(px + dx, 5 + dy) for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))}
+    assert {(int(i) + x, int(j) + y) for j, i in np.argwhere(mask)} == expected == stroke_pixels(3, (5, 5), (9, 5))
     assert Brush.line_pixels((0, 0), (3, 1)) == [(0, 0), (1, 0), (2, 1), (3, 1)]
-    assert not stroke.line_to((9, 5))  # the same pixel: nothing new
 
 
 def _drag(c, points):
@@ -70,15 +77,11 @@ def test_drawn_and_imprinted_pixels_are_the_round_stroke(app_components, width):
     gui.pen_width_spinbox.setValue(width)
     gui.toggle_draw_button.click()
     _drag(c, [(20, 20), (24, 21), (30, 24)])
-    expected = Brush.Stroke(width, (20, 20))
-    expected.line_to((24, 21))
-    expected.line_to((30, 24))
     [item] = c.data_handler.active_color_overlays
-    assert item.pen().style() == QtCore.Qt.PenStyle.NoPen
     painted = c.image_colorer._paint_pending_overlays([item]).toImage()
     before = QtGui.QColor(255, 255, 255)
     changed = {(x, y) for y in range(40) for x in range(60) if painted.pixelColor(x, y) != before}
-    assert changed == expected.pixels()
+    assert changed == stroke_pixels(width, (20, 20), (24, 21), (30, 24))
     gui.hide()
 
 
@@ -95,5 +98,5 @@ def test_a_click_paints_a_dot(app_components):
     [item] = c.data_handler.active_color_overlays
     painted = c.image_colorer._paint_pending_overlays([item]).toImage()
     changed = {(x, y) for y in range(30) for x in range(30) if painted.pixelColor(x, y) != QtGui.QColor(255, 255, 255)}
-    assert changed == Brush.Stroke(5, (15, 15)).pixels() and len(changed) == 21
+    assert changed == stroke_pixels(5, (15, 15)) and len(changed) == 21
     gui.hide()
