@@ -40,10 +40,10 @@ python main.py
   everything that edits it needs the pen (or the mouse). Buttons, menus and drop-downs take both. The hand resting
   on the screen is ignored while the pen is in use.
 - **Autosort** (*Image Editing > Sort*) moves the colour clusters (connected areas of one colour) together so they
-  need as little room as possible: at least *Min. spacing* apart, together not higher than *Total max. height*; the
-  image only gets wider if necessary. Clusters are not turned. The result is a new image in the list. More than 10
-  colours or clusters below 10 pixels are refused, more than 5 colours or clusters below 20 pixels only after a
-  question.
+  need as little room as possible: turned as needed and at least *Min. spacing* apart. The sorted image is never
+  higher than *Total max. height* (also if the image was higher), it gets wider if necessary. The result is a new
+  image in the list. Refused: more than 10 colours, clusters below 10 pixels, or a cluster that is too high however
+  it is turned; more than 5 colours or clusters below 20 pixels are only sorted after a question.
 - Undo / redo: `Ctrl+Z` / `Ctrl+Y`.
 
 ## Tests

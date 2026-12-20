@@ -2825,7 +2825,7 @@ QPushButton[styleClass="SectionTab"]:checked {
                      </sizepolicy>
                     </property>
                     <property name="toolTip">
-                     <string>The sorted clusters together are never higher than this (nor than the image); the image gets wider if necessary</string>
+                     <string>The usable height: the sorted image is never higher than this (a higher image is cut to it), it gets wider if necessary</string>
                     </property>
                     <property name="suffix">
                      <string> mm</string>
@@ -2850,7 +2850,7 @@ QPushButton[styleClass="SectionTab"]:checked {
                   <item row="2" column="0" colspan="2">
                    <widget class="QPushButton" name="autosort_button">
                     <property name="toolTip">
-                     <string>Move the color clusters (connected areas of one color) together so they need as little room as possible. They are not turned. The result is a new image</string>
+                     <string>Move the color clusters (connected areas of one color) together so they need as little room as possible. They are turned as needed. The result is a new image</string>
                     </property>
                     <property name="text">
                      <string>Autosort</string>

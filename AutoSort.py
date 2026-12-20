@@ -41,13 +41,14 @@ class AutoSorter:
 
         ppm = self.data_handler.pixel_per_mm
         max_height = self.gui.sort_max_height_spinbox.value()
-        height = min(int(max_height * ppm + 1e-6), image.shape[0])  # (only the width of the image may grow)
-        highest = max(c.mask.shape[0] for c in clusters)
-        if highest > height:
+        height = int(max_height * ppm + 1e-6)  # the usable height, whatever the height of the image is
+        try:
+            autosort.check_height(clusters, height)
+        except autosort.TooHigh as e:
             step = 10 ** self.gui.sort_max_height_spinbox.decimals()
-            needed = -(-highest * step // ppm) / step  # rounded up
-            return self._refuse(f"The highest cluster is {needed:g} mm high, the total max. height is "
-                                f"{max_height:g} mm.\n\nSet at least {needed:g} mm.")
+            needed = -(-e.needed * step // ppm) / step  # rounded up
+            return self._refuse(f"At least one cluster does not fit into the total max. height of {max_height:g} mm, "
+                                f"however it is turned.\n\nSet at least {needed:g} mm.")
 
         warnings = []
         if colors > autosort.WARN_COLORS:
@@ -58,12 +59,12 @@ class AutoSorter:
         if warnings and not self._ask("\n".join(warnings) + f"\n\nSort the {len(clusters)} clusters anyway?"):
             return False
 
-        places = self._arrange(clusters, height, self.gui.sort_spacing_spinbox.value() * ppm)
-        if places is None:
+        placed = self._arrange(clusters, height, self.gui.sort_spacing_spinbox.value() * ppm)
+        if placed is None:
             return False  # cancelled
 
         source = self.image_controller.get_active_img_obj()
-        result = autosort.compose(clusters, places, image.shape[:2])
+        result = autosort.compose(placed, height, image.shape[:2])
         document = ImageDocument(result, result, source.pixel_per_mm, source.pixel_per_mm_original)
         self.image_controller.add_listbox_item(document, item.text() + "_sorted", set_selected=True)
         return True
