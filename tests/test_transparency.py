@@ -180,3 +180,15 @@ def test_p67_colour_region_contours(app_components):
     assert min(xs) == 10  # left edge of the red rectangle, exactly on its pixels
     c.image_hatcher.contour_from_image()
     assert c.data_handler.hatch_data.blocks[0].data[0].polylines
+
+
+def test_white_of_a_file_stays_white_unless_the_setting_is_on(app_components, tmp_path):
+    from PIL import Image
+    path = tmp_path / "white.png"
+    Image.new("RGB", (12, 8), (255, 255, 255)).save(path)
+    ic = app_components.image_controller
+    assert not ic.action_white_is_background.isChecked()
+    for on, pixel in ((False, [255, 255, 255, 255]), (True, [0, 0, 0, 0])):
+        ic.action_white_is_background.setChecked(on)
+        ic.load_image(str(path))
+        assert app_components.data_handler.image_matrix[0, 0].tolist() == pixel
