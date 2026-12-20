@@ -1,7 +1,7 @@
 from PIL import Image
 from PyQt6 import QtCore
 from PyQt6.QtCore import QRectF
-from PyQt6.QtGui import QPixmap, QImage
+from PyQt6.QtGui import QPainter, QPixmap, QImage
 from core import image_doc, machine
 import cv2
 from HelperClasses import HatchData, ObservableList
@@ -151,15 +151,33 @@ class DataHandler:
                 for callback in self.image_resized_callback_list:
                     callback()
 
-            #update the color count label
-            unique_color_count = self.get_unique_color_count()
-            self.gui.number_of_colors_label.setText(f"#Colors: {unique_color_count}")
-            toolbar_label = getattr(self.gui, "toolbar_colors_label", None)  # the same, in the tool bar
-            if toolbar_label is not None:
-                toolbar_label.setText(f"{unique_color_count} colors")
+            self.show_color_count()
 
         except Exception as e:
             log.exception("Error displaying image")
+
+    def show_color_count(self):
+        unique_color_count = self.get_unique_color_count()
+        self.gui.number_of_colors_label.setText(f"#Colors: {unique_color_count}")
+        toolbar_label = getattr(self.gui, "toolbar_colors_label", None)  # the same, in the tool bar
+        if toolbar_label is not None:
+            toolbar_label.setText(f"{unique_color_count} colors")
+
+    def patch_image(self, patches):
+        """Replace parts of the active image: [(x, y, normalized RGBA block)]. Same result as setting image_matrix,
+        without converting the whole image."""
+        image = self.image_matrix.copy()  # a new array as ever: others may keep the old one
+        pixmap = self.gui.image_item.pixmap()
+        painter = QPainter(pixmap)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)  # transparent pixels too
+        for x, y, block in patches:
+            h, w = block.shape[:2]
+            image[y:y + h, x:x + w] = block
+            painter.drawImage(x, y, QImage(block.tobytes(), w, h, 4 * w, QImage.Format.Format_RGBA8888))
+        painter.end()
+        self.active_document.image_matrix = image
+        self.gui.image_item.setPixmap(pixmap)
+        self.show_color_count()
 
     SCENE_MARGIN = 1.0  # work area around the image on every side, in image sizes
 
@@ -214,10 +232,7 @@ class DataHandler:
             if self.image_matrix is None:
                 return 0
             
-            # opaque colours only (transparent background is not a colour); one uint32 per RGBA pixel
-            img = np.ascontiguousarray(self.image_matrix)
-            packed = img.view(np.uint32).reshape(-1)
-            return len(np.unique(packed[img[..., 3].reshape(-1) > 0]))
+            return len(image_doc.color_counts(self.image_matrix)[0])  # opaque ones; the background is not a colour
                 
         except Exception as e:
             log.exception("Error getting unique color count")

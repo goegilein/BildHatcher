@@ -77,8 +77,9 @@ def test_drawn_and_imprinted_pixels_are_the_round_stroke(app_components, width):
     gui.pen_width_spinbox.setValue(width)
     gui.toggle_draw_button.click()
     _drag(c, [(20, 20), (24, 21), (30, 24)])
-    [item] = c.data_handler.active_color_overlays
-    painted = c.image_colorer._paint_pending_overlays([item]).toImage()
+    assert len(c.data_handler.active_color_overlays) == 1
+    c.image_colorer.imprint_color_overlays()
+    painted = c.gui.image_item.pixmap().toImage()
     before = QtGui.QColor(255, 255, 255)
     changed = {(x, y) for y in range(40) for x in range(60) if painted.pixelColor(x, y) != before}
     assert changed == stroke_pixels(width, (20, 20), (24, 21), (30, 24))
@@ -95,8 +96,9 @@ def test_a_click_paints_a_dot(app_components):
     gui.pen_width_spinbox.setValue(5)
     gui.toggle_draw_button.click()
     _drag(c, [(15, 15)])
-    [item] = c.data_handler.active_color_overlays
-    painted = c.image_colorer._paint_pending_overlays([item]).toImage()
+    assert len(c.data_handler.active_color_overlays) == 1
+    c.image_colorer.imprint_color_overlays()
+    painted = c.gui.image_item.pixmap().toImage()
     changed = {(x, y) for y in range(30) for x in range(30) if painted.pixelColor(x, y) != QtGui.QColor(255, 255, 255)}
     assert changed == stroke_pixels(5, (15, 15)) and len(changed) == 21
     gui.hide()

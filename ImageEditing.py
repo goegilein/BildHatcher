@@ -1245,48 +1245,30 @@ class ImageColorer(MaskTools, QtCore.QObject):
         return item
 
     def imprint_color_overlays(self):
-        """
-        Bakes vector/overlay items into a pixel matrix and sends it to data_handler.
-        Does NOT update the image_item directly.
-        """
-        if not self.data_handler.active_color_overlays:
-            return 
-        
-        before_matrix = self.data_handler.image_matrix.copy() if self.data_handler.image_matrix is not None else None
-        imprinted_items = list(self.data_handler.active_color_overlays)
-
-
-        
-        # 1.-2. paint the overlays onto a copy of the current pixmap, then take them out of the scene
-        overlay_items = list(self.data_handler.active_color_overlays)
-        parents = [item.parentItem() for item in overlay_items]  # before removeItem drops them (undo puts them back)
-        result_pixmap = self._paint_pending_overlays(overlay_items)
-        for item in overlay_items:
+        """Paint the pending colour overlays into the image (one undo step). Only the tiles of the image that have
+        overlays are worked on."""
+        overlays = self.data_handler.active_color_overlays
+        if not overlays or self.data_handler.image_matrix is None:
+            return
+        items = list(overlays)
+        parents = [item.parentItem() for item in items]  # before removeItem drops them (undo puts them back)
+        patches = self._imprint_patches(items)
+        for item in items:
             if item.scene() is not None:
                 self.gui.image_scene.removeItem(item)
-
-        # 3. ensure lists are cleared
-        self.data_handler.active_color_overlays.clear()
+        overlays.clear()
         self.data_handler.text_overlays.clear()
         self.data_handler.geometry_overlays.clear()
 
-        # 4. QPixmap -> numpy
-        self.data_handler.image_matrix = self._pixmap_to_rgba(result_pixmap)  # the data handler binarizes the alpha
-
-        after_matrix = self.data_handler.image_matrix.copy()
-        if self.undo_manager and before_matrix is not None:
-            active_item = getattr(getattr(self.undo_manager, "image_controller", None), "active_image_item", None)
+        self.data_handler.patch_image([(x, y, after) for x, y, _, after in patches])
+        if self.undo_manager:
+            controller = getattr(self.undo_manager, "image_controller", None)
+            active_item = getattr(controller, "active_image_item", None)
             if active_item is None and hasattr(self.gui, "images_ListWidget"):
                 active_item = self.gui.images_ListWidget.currentItem()
-            action = ImprintColorOverlaysAction(
-                self.data_handler, self.gui, getattr(self.undo_manager, "image_controller", None),
-                before_matrix, after_matrix, imprinted_items,
-                self.gui.image_scene, self.data_handler.active_color_overlays,
-                image_item=active_item,
-                description="Imprint Color Overlays",
-                parent_items=parents,
-            )
-            self.undo_manager.push_action(action)
+            self.undo_manager.push_action(ImprintColorOverlaysAction(
+                self.data_handler, self.gui, controller, self.data_handler.image_matrix.shape[:2], patches, items,
+                self.gui.image_scene, overlays, image_item=active_item, parent_items=parents))
 
         #ensure to reset contours
         self.contours_visible = False
@@ -1298,49 +1280,27 @@ class ImageColorer(MaskTools, QtCore.QObject):
 
 
 
-    @staticmethod
-    def _pixmap_to_rgba(pixmap):
-        image = pixmap.toImage()
-        if image.format() != QImage.Format.Format_RGBA8888:
-            image = image.convertToFormat(QImage.Format.Format_RGBA8888)
-        width, height = image.width(), image.height()
-        ptr = image.bits()
-        ptr.setsize(height * width * 4)
-        return np.frombuffer(ptr, np.uint8).reshape((height, width, 4)).copy()  # python owns the data
-
-    def _paint_pending_overlays(self, overlay_items):
-        """A copy of the current image pixmap with `overlay_items` painted onto it in order (erasing items cut
-        out); the items stay in the scene."""
-        # always with alpha channel: erasing on a pixmap without alpha (Qt drops it for fully opaque images) gave black
-        image = self.gui.image_item.pixmap().toImage().convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
-        result_pixmap = QPixmap.fromImage(image, QtCore.Qt.ImageConversionFlag.NoOpaqueDetection)
-        painter = QPainter(result_pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        for item in overlay_items:
-            erases = getattr(item, "erases", False)
-            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut if erases
-                                       else QPainter.CompositionMode.CompositionMode_SourceOver)
-            # colour overlays (Brush.PixelOverlay), text and geometries paint themselves
-            if hasattr(item, 'paint_to_painter'):
-                painter.save()
-                painter.translate(item.pos())
-                painter.setTransform(item.transform(), True)
-                item.paint_to_painter(painter)
-                painter.restore()
-            else:
-                # Fall back to a generic scene render if no direct painter method exists.
-                try:
-                    painter.save()
-                    painter.translate(item.pos())
-                    painter.setTransform(item.transform(), True)
-                    if hasattr(item, 'paint'):
-                        item.paint(painter, None, None)
-                    painter.restore()
-                except Exception:
-                    pass
-
-        painter.end()
-        return result_pixmap
+    def _imprint_patches(self, overlays):
+        """[(x, y, RGBA block before, after)] for every tile of the image that the overlays change."""
+        image = self.data_handler.image_matrix
+        by_tile = {}
+        for overlay in overlays:  # in the order in which they lie above each other
+            for key in overlay.tiles:
+                by_tile.setdefault(key, []).append(overlay)
+        patches = []
+        for (tx, ty), there in sorted(by_tile.items()):
+            x, y = tx * Brush.TILE, ty * Brush.TILE
+            before = image[y:y + Brush.TILE, x:x + Brush.TILE].copy()
+            h, w = before.shape[:2]
+            if not before.size:
+                continue  # beside the image
+            colors, present = np.zeros((h, w), np.uint32), np.zeros((h, w), bool)
+            for overlay in there:
+                overlay.read(x, y, colors, present)
+            after = cv2.cvtColor(colors.view(np.uint8).reshape(h, w, 4), cv2.COLOR_BGRA2RGBA)
+            after[~present] = before[~present]
+            patches.append((x, y, before, after))
+        return patches
 
     def restore_uncolored_image(self):
         if self.data_handler.active_color_overlays:

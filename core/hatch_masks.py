@@ -18,6 +18,8 @@ import math
 import cv2
 import numpy as np
 
+from core import image_doc
+
 SHAPES = ("rectangle", "ellipse", "polygon")
 
 
@@ -115,20 +117,16 @@ def image_colors(image):
     """The opaque colours (r, g, b) of an RGBA image, most frequent first."""
     if image is None:
         return []
-    rgba = np.ascontiguousarray(image)
-    opaque = rgba[..., 3] > 0
-    if not opaque.any():
-        return []
-    rgb = rgba[..., :3][opaque].astype(np.int64)
-    keys, counts = np.unique((rgb[:, 0] << 16) | (rgb[:, 1] << 8) | rgb[:, 2], return_counts=True)
-    order = np.argsort(-counts, kind="stable")
+    colors, counts = image_doc.color_counts(image)
+    keys = ((colors & 255) << 16) | (colors & 0xFF00) | ((colors >> 16) & 255)  # r, g, b from the highest byte on
+    order = np.lexsort((keys, -counts))  # equally frequent ones by r, g, b
     return [(int(k >> 16), int((k >> 8) & 255), int(k & 255)) for k in keys[order]]
 
 
 def color_pixels(image, color):
     """bool (H, W): the opaque pixels of `color`."""
-    rgba = np.asarray(image)
-    return (rgba[..., 3] > 0) & np.all(rgba[..., :3] == np.asarray(color[:3], dtype=rgba.dtype), axis=-1)
+    r, g, b = (int(v) for v in color[:3])
+    return image_doc.packed(image) == np.uint32(0xFF000000 | b << 16 | g << 8 | r)
 
 
 def cluster_ids(image, color, masks):

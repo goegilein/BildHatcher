@@ -203,7 +203,3 @@ class PixelOverlay(QtWidgets.QGraphicsItem):
                 painted = pixels != 0
                 np.copyto(colors[target], 0 if self.erases else pixels, where=painted)
                 present[target] |= painted
-
-    def paint_to_painter(self, painter):
-        for tile in self.tiles.values():
-            painter.drawImage(tile.pos(), tile.image)
