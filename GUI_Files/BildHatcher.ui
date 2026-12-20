@@ -116,7 +116,7 @@
      ToolbarInfo      QLabel      a value in the tool bar (gold, mono)
      ToolbarName      QLabel      a name in the tool bar (the active image)
      PrimaryButton    QPushButton the main action of a section (gold)
-     PanelGroup       QToolButton the group strip at the right edge
+     PanelGroup       QToolButton the group strip at the window edge (menuBand="left": at the left one)
      SectionTab       QPushButton the (vertical) section tabs next to the panel
      PinButton        QToolButton the pin at the top right of a section (pictogram only)
    ===================================================================================================== */
@@ -483,6 +483,9 @@ QTabWidget::pane {
 	border: 1px solid rgba(255, 255, 255, 0.08);
 	border-radius: 10px;
 }
+QTabWidget[menuBand="left"]::tab-bar { /* the canvas tabs, when the settings panel is on the left */
+	alignment: right;
+}
 QTabBar::tab {
 	background: transparent;
 	color: #94A3B8;
@@ -672,6 +675,10 @@ QToolButton[styleClass="PanelGroup"]:checked {
 	background-color: rgba(208, 167, 111, 0.14);
 	border: 1px solid rgba(208, 167, 111, 0.40);
 	border-right: 3px solid #D0A76F;
+}
+QToolButton[styleClass="PanelGroup"][menuBand="left"]:checked { /* the mark is at the window edge */
+	border: 1px solid rgba(208, 167, 111, 0.40);
+	border-left: 3px solid #D0A76F;
 }
 
 /* PinButton: the pin at the top right of a panel section – just the pictogram, no body */
@@ -7051,7 +7058,15 @@ QPushButton[styleClass="SectionTab"]:checked {
     </property>
     <addaction name="actionSave_Config"/>
     <addaction name="actionLoad_Config"/>
+    <widget class="QMenu" name="layout_menu">
+     <property name="title">
+      <string>Layout</string>
+     </property>
+     <addaction name="actionMenu_Band_Right"/>
+     <addaction name="actionMenu_Band_Left"/>
+    </widget>
     <addaction name="actionOpenColorDatabase"/>
+    <addaction name="layout_menu"/>
    </widget>
    <widget class="QMenu" name="menuModes">
     <property name="title">
@@ -7168,6 +7183,22 @@ QPushButton[styleClass="SectionTab"]:checked {
   <action name="actionTouchscreen_Mode">
    <property name="text">
     <string>Touchscreen Mode</string>
+   </property>
+  </action>
+  <action name="actionMenu_Band_Right">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Menu Band Right</string>
+   </property>
+  </action>
+  <action name="actionMenu_Band_Left">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Menu Band Left</string>
    </property>
   </action>
   <action name="actionBright_Mode">

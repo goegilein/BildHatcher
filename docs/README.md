@@ -44,6 +44,8 @@ python main.py
   higher than *Total max. height* (also if the image was higher), it gets wider if necessary. The result is a new
   image in the list. Refused: more than 10 colours, clusters below 10 pixels, or a cluster that is too high however
   it is turned; more than 5 colours or clusters below 20 pixels are only sorted after a question.
+- **Menu band left or right:** *Settings > Layout* puts the settings panel at the right (default) or the left
+  window edge; on the left, the canvas tabs and the image tool bar row move to the right. Remembered.
 - Undo / redo: `Ctrl+Z` / `Ctrl+Y`.
 
 ## Tests

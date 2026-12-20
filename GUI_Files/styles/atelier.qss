@@ -100,7 +100,7 @@
      ToolbarInfo      QLabel      a value in the tool bar (gold, mono)
      ToolbarName      QLabel      a name in the tool bar (the active image)
      PrimaryButton    QPushButton the main action of a section (gold)
-     PanelGroup       QToolButton the group strip at the right edge
+     PanelGroup       QToolButton the group strip at the window edge (menuBand="left": at the left one)
      SectionTab       QPushButton the (vertical) section tabs next to the panel
      PinButton        QToolButton the pin at the top right of a section (pictogram only)
    ===================================================================================================== */
@@ -467,6 +467,9 @@ QTabWidget::pane {
 	border: 1px solid @hairline;
 	border-radius: 10px;
 }
+QTabWidget[menuBand="left"]::tab-bar { /* the canvas tabs, when the settings panel is on the left */
+	alignment: right;
+}
 QTabBar::tab {
 	background: transparent;
 	color: @muted;
@@ -656,6 +659,10 @@ QToolButton[styleClass="PanelGroup"]:checked {
 	background-color: @accentSoft;
 	border: 1px solid @accentLine;
 	border-right: 3px solid @accent;
+}
+QToolButton[styleClass="PanelGroup"][menuBand="left"]:checked { /* the mark is at the window edge */
+	border: 1px solid @accentLine;
+	border-left: 3px solid @accent;
 }
 
 /* PinButton: the pin at the top right of a panel section – just the pictogram, no body */
