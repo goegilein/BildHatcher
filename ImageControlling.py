@@ -25,6 +25,7 @@ from core import hatch_masks
 log = logging.getLogger(__name__)
 from PathManager import get_gui_file_path
 import CustomUiElements
+import Preferences
 from ImageUpscaling import ImageUpscaler
 
 
@@ -849,12 +850,14 @@ class ImageMover(QtCore.QObject):
         self.data_handler.image_shape_changed_callback_list.append(self.load_image_center)
         self.data_handler.add_image_resized_callback(self.reset_image_center_to_current)
 
-        # Touchscreen mode: fingers move / zoom, the pen edits
+        # Touchscreen mode: fingers move / zoom, the pen edits (remembered)
         self.touch_input = TouchInput(self.image_canvas, self.event_handler, self.zoom_spinbox.value, self.set_zoom)
         self.actionTouchscreen_Mode = getattr(gui, "actionTouchscreen_Mode", None)
         if self.actionTouchscreen_Mode:
             self.actionTouchscreen_Mode.setCheckable(True)
-            self.actionTouchscreen_Mode.triggered.connect(self.set_touch_screen_mode)
+            self.actionTouchscreen_Mode.toggled.connect(self.set_touch_screen_mode)
+            self.actionTouchscreen_Mode.setChecked(Preferences.get("touchscreen_mode") is True)
+            self.actionTouchscreen_Mode.triggered.connect(lambda on: Preferences.put("touchscreen_mode", on))
 
         #Event callbacks for handling gui interactions
         self.event_handler.add_canvas_event_callback(self.trigger_canvas_event)

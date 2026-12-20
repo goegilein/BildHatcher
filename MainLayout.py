@@ -1,4 +1,5 @@
-"""P8.6 / P8.7 / P9.3-P9.5 / P10: main window layout – toolbar ("hotbar") and the right-hand settings panel.
+"""P8.6 / P8.7 / P9.3-P9.5 / P10: main window layout – toolbar ("hotbar") and the settings panel (at the right or
+the left window edge: Settings > Layout, remembered as Preferences "menu_band").
 
 The sections, their pictograms, tooltips and sizes come from GUI_Files/BildHatcher.ui (edit them in Qt Designer);
 this module only arranges them. Panel navigation has two levels: an outer strip with one (icon) button per group –
@@ -7,7 +8,7 @@ group (P10.6: single select as well – one section at a time; P12.10: a section
 top right – pinned sections stay visible whatever group is active). The open and pinned subsections of every group are remembered (Preferences "panel").
 P10: the panel has one fixed width – the width of the Images section; every section is laid out to fit it.
 """
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets
 
 import icons
 import ImageBar
@@ -127,7 +128,7 @@ class SettingsPanel:
         sub_layout = QtWidgets.QVBoxLayout(self.sub_strip)
         sub_layout.setContentsMargins(0, 0, 0, 0)
         sub_layout.setSpacing(2)
-        group_strip = QtWidgets.QWidget(objectName="settings_panel_groups")
+        self.group_strip = group_strip = QtWidgets.QWidget(objectName="settings_panel_groups")
         group_layout = QtWidgets.QVBoxLayout(group_strip)
         group_layout.setContentsMargins(0, 0, 0, 0)
         group_layout.setSpacing(2)
@@ -205,6 +206,25 @@ class SettingsPanel:
         gui.Image_controls_frame.hide()  # its contents now live in the panel
         gui.settings_panel = self.widget
         self.select_group(state.get("group"), remember=False)
+
+    def set_side(self, side):
+        """Panel at the "right" or "left" window edge: the group strip at the edge, the sections open towards the
+        canvas. On the left, the canvas tabs move to the right."""
+        strips = [self.scroll, self.sub_strip, self.group_strip]
+        for widget in strips if side == "right" else reversed(strips):
+            self.widget.layout().removeWidget(widget)
+            self.widget.layout().addWidget(widget)
+        central = self.gui.centralwidget.layout()
+        central.removeWidget(self.widget)
+        central.insertWidget(-1 if side == "right" else 0, self.widget)
+        for i in range(central.count()):  # the free width goes to the canvas, not to the panel (P9.4)
+            central.setStretch(i, 1 if central.itemAt(i).layout() is self.gui.gridLayout else 0)
+        for widget in (self.gui.visualization_tabWidget, *self.group_buttons.values()):
+            widget.setProperty("menuBand", side)  # see the stylesheet
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+            # (the tab widget places its tabs anew only then)
+            QtWidgets.QApplication.sendEvent(widget, QtCore.QEvent(QtCore.QEvent.Type.StyleChange))
 
     def select_group(self, group, remember=True):
         """Show the subsections of `group` (None: close the panel to the group strip)."""
@@ -359,6 +379,25 @@ def build_theme_switch(gui):
     return action
 
 
+def build_side_switch(gui, panel, image_bar):
+    """Settings > Layout: the settings panel ("menu band") at the right or the left window edge (remembered)."""
+    actions = {"right": gui.actionMenu_Band_Right, "left": gui.actionMenu_Band_Left}
+    group = QtGui.QActionGroup(gui)  # one of them
+    for action in actions.values():
+        group.addAction(action)
+
+    def switch(side):
+        panel.set_side(side)
+        image_bar.set_align_right(side == "left")
+    side = Preferences.get("menu_band")
+    side = side if side in actions else "right"
+    actions[side].setChecked(True)
+    if side != "right":  # (built for the right)
+        switch(side)
+    for name, action in actions.items():
+        action.triggered.connect(lambda _, n=name: (switch(n), Preferences.put("menu_band", n)))
+
+
 def build(gui, c):
     """Arrange toolbar and settings panel (call after main.create_components)."""
     build_toolbar(gui, c)
@@ -378,5 +417,6 @@ def build(gui, c):
     tg._style_color_button(gui.fill_color_button, tg.current_fill_color)
     tg._style_color_button(gui.outline_color_button, tg.current_outline_color)
     build_theme_switch(gui)
+    build_side_switch(gui, panel, c.image_bar)
     theme.fit_dropdown_popups(gui)  # drop-down lists wider than the narrow combo boxes
     return panel

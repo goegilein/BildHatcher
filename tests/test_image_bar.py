@@ -53,7 +53,7 @@ def test_second_toolbar_row_left_with_values(app_components):
     c, gui = app_components, app_components.gui
     bar = gui.image_toolBar
     assert gui.toolBarArea(bar) == QtCore.Qt.ToolBarArea.TopToolBarArea and gui.toolBarBreak(bar)
-    widgets = [bar.widgetForAction(a) for a in bar.actions() if not a.isSeparator()]
+    widgets = [bar.widgetForAction(a) for a in bar.actions() if a.isVisible() and not a.isSeparator()]
     assert widgets == [c.image_bar.images_button, gui.toolbar_image_name_label, gui.toolbar_colors_label,
                        c.image_bar.size_button, gui.toolbar_size_label,
                        c.image_bar.center_button, gui.toolbar_center_label]

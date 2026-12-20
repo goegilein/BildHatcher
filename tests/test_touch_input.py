@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+import Preferences
 from test_characterization import load_image, make_test_image
 
 Type, Point, Dev = QtCore.QEvent.Type, QtGui.QEventPoint.State, QtGui.QInputDevice
@@ -12,6 +13,12 @@ NO_MOD, LEFT = QtCore.Qt.KeyboardModifier.NoModifier, QtCore.Qt.MouseButton.Left
 
 def _device(kind, pointer, points):
     return QtGui.QPointingDevice("test", 1, kind, pointer, Dev.Capability.Position, points, 1)
+
+
+@pytest.fixture(autouse=True)
+def own_preferences(monkeypatch, tmp_path):
+    """The mode is remembered: every test starts without it."""
+    monkeypatch.setattr(Preferences, "PREFERENCES_FILE", tmp_path / "preferences.json")
 
 
 FINGER = _device(Dev.DeviceType.TouchScreen, QtGui.QPointingDevice.PointerType.Finger, 10)
@@ -113,3 +120,17 @@ def test_without_touch_mode_a_finger_still_works_like_the_mouse(canvas):
     _mouse(canvas, Type.MouseButtonPress, FINGER)
     _mouse(canvas, Type.MouseButtonRelease, FINGER)
     assert len(canvas.data_handler.active_color_overlays) == 1
+
+
+def test_the_mode_is_remembered(qapp):
+    import main
+
+    def start():
+        gui = main.create_main_window()
+        return gui, main.create_components(gui)
+    for expected in (False, True, False):  # every start: as it was left, then switched
+        gui, c = start()
+        assert gui.actionTouchscreen_Mode.isChecked() == c.image_sizer.touch_input.enabled == expected
+        gui.actionTouchscreen_Mode.trigger()
+        assert Preferences.get("touchscreen_mode") == c.image_sizer.touch_input.enabled == (not expected)
+        gui.deleteLater()

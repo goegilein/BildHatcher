@@ -1,4 +1,4 @@
-"""Second tool bar row (far left): Images, Size and Center of the active image.
+"""Second tool bar row (far left, or far right when the settings panel is on the left): Images, Size and Center of the active image.
 
 Every entry is a button with the matching values as text beside it. A click opens the section as a drop-down under
 the button; it stays open (also while working on the canvas) until the button is clicked again. Open drop-downs sit
@@ -107,6 +107,12 @@ class ImageBar(QtWidgets.QToolBar):
         gui.image_toolBar = self
         self.dropdowns = []
 
+        self.align_right = False
+        spacer = QtWidgets.QWidget()
+        spacer.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Preferred)
+        self._spacer = self.addWidget(spacer)  # pushes the entries to the right, see set_align_right
+        self._spacer.setVisible(False)
+
         # Images: name and number of colours of the active image
         self.images_button = self._button("images", "group-image", "Images: list, add / remove, split / combine, "
                                           "rotate, crop, upscale (click again to close)")
@@ -194,19 +200,25 @@ class ImageBar(QtWidgets.QToolBar):
         text = "X – / Y – mm" if center is None else f"X {center[0]:.2f} / Y {center[1]:.2f} mm"
         self.gui.toolbar_center_label.setText(text)
 
+    def set_align_right(self, on):
+        """The entries at the right end of the row (the settings panel is on the left)."""
+        self.align_right = on
+        self._spacer.setVisible(on)
+        self._relayout.start()
+
     # --- drop-downs ---
     def layout_dropdowns(self):
-        """Open drop-downs under their buttons, side by side from left to right (never on top of each other)."""
+        """Open drop-downs under their buttons, side by side (never on top of each other): pushed to the right by the
+        one before, in a right aligned bar to the left by the one after (there is no room at the right)."""
         window = self.gui
-        x_min = 0
-        for dropdown in self.dropdowns:
+        x_min, x_max = 0, window.width()
+        for dropdown in reversed(self.dropdowns) if self.align_right else self.dropdowns:
             if not dropdown.holder.isVisible():
                 continue
             holder = dropdown.holder
             holder.adjustSize()
             anchor = dropdown.anchor()
-            x = max(anchor.x(), x_min)
-            x = max(0, min(x, window.width() - holder.width()))
+            x = max(0, min(max(anchor.x(), x_min), x_max - holder.width()))
             if self.gui.toolBarArea(self) == QtCore.Qt.ToolBarArea.BottomToolBarArea:  # open upwards
                 top = dropdown.button.mapTo(window, QtCore.QPoint(0, 0)).y() - GAP
                 height = min(holder.sizeHint().height(), max(top, 80))
@@ -214,7 +226,10 @@ class ImageBar(QtWidgets.QToolBar):
             else:
                 height = min(holder.sizeHint().height(), max(window.height() - anchor.y() - GAP, 80))
                 holder.setGeometry(x, anchor.y(), holder.width(), height)
-            x_min = x + holder.width() + GAP
+            if self.align_right:
+                x_max = x - GAP
+            else:
+                x_min = x + holder.width() + GAP
 
     def eventFilter(self, obj, event):
         if obj is self.gui and event.type() in (QtCore.QEvent.Type.Resize, QtCore.QEvent.Type.Show,
