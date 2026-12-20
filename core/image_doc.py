@@ -13,34 +13,65 @@ TRANSPARENT = (0, 0, 0, 0)
 ALPHA_THRESHOLD = 128  # alpha >= threshold counts as opaque when binarizing
 
 
+_OPAQUE = np.uint32(0xFF000000)  # alpha 255 in a packed pixel
+
+
+def packed(image):
+    """Each pixel of an uint8 RGBA image as one uint32 (H, W), alpha in the highest byte. Working on whole pixels
+    is many times faster than on the four channels (large images)."""
+    return np.ascontiguousarray(image).view("<u4")[..., 0]
+
+
+def _unpacked(pixels):
+    return np.ascontiguousarray(pixels, dtype="<u4")[..., None].view(np.uint8)
+
+
 def normalize(image):
     """Copy of `image` as RGBA with binary alpha and zeroed transparent pixels. Accepts gray, RGB or RGBA."""
     image = np.asarray(image)
     if image.ndim == 2:
         image = np.stack([image] * 3, axis=-1)
+    image = image.astype(np.uint8, copy=False)
     if image.shape[2] == 3:
-        return np.dstack([image.astype(np.uint8), np.full(image.shape[:2], 255, np.uint8)])
-    image = image.astype(np.uint8, copy=True)
-    opaque = image[..., 3] >= ALPHA_THRESHOLD
-    image[..., 3] = np.where(opaque, 255, 0)
-    image[~opaque] = 0
-    return image
+        return np.dstack([image, np.full(image.shape[:2], 255, np.uint8)])
+    pixels = packed(image)
+    return _unpacked(np.where(pixels >= np.uint32(ALPHA_THRESHOLD << 24), pixels | _OPAQUE, np.uint32(0)))
 
 
 def from_rgb(rgb, white_is_background=True):
     """RGB image -> RGBA; pure white becomes transparent if white_is_background."""
     rgba = normalize(rgb)
     if white_is_background:
-        rgba[np.all(rgba[..., :3] == 255, axis=-1)] = 0
+        packed(rgba)[packed(rgba) == np.uint32(0xFFFFFFFF)] = 0
     return rgba
 
 
 def from_rgba(rgba):
     """RGBA with arbitrary alpha -> binary alpha; kept pixels are composited over white so soft edges keep their look."""
-    rgba = np.asarray(rgba, dtype=np.float32)
-    a = rgba[..., 3:4] / 255
-    rgb = rgba[..., :3] * a + 255 * (1 - a)
-    return normalize(np.dstack([np.round(rgb), rgba[..., 3]]).astype(np.uint8))
+    rgba = np.asarray(rgba)
+    image = normalize(rgba)
+    alpha = rgba[..., 3]
+    soft = np.flatnonzero((alpha >= ALPHA_THRESHOLD) & (alpha < 255))  # only these change their colour
+    if len(soft):
+        pixels = rgba.reshape(-1, 4)[soft].astype(np.float32)
+        a = pixels[:, 3:4] / 255
+        image.reshape(-1, 4)[soft, :3] = np.round(pixels[:, :3] * a + 255 * (1 - a)).astype(np.uint8)
+    return image
+
+
+def color_counts(image):
+    """(colours, counts) of the opaque pixels of a normalized image; colours packed as in `packed`, ascending."""
+    pixels = packed(image).reshape(-1)
+    starts = np.flatnonzero(pixels[1:] != pixels[:-1]) + 1  # runs of one colour: few in drawings
+    if len(starts) > len(pixels) // 8:  # a photo: no gain
+        colors, counts = np.unique(pixels, return_counts=True)
+    else:
+        starts = np.concatenate([[0], starts]) if len(pixels) else starts
+        lengths = np.diff(starts, append=len(pixels))
+        colors, index = np.unique(pixels[starts], return_inverse=True)
+        counts = np.bincount(index, weights=lengths, minlength=len(colors)).astype(np.int64)
+    opaque = colors >= _OPAQUE
+    return colors[opaque], counts[opaque]
 
 
 def opaque_mask(image):

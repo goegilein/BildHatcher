@@ -20,6 +20,7 @@ TOOLS = (
     ("P", "Pick from image", "pick", "pick_color_from_image_button"),
     ("C", "More colors", "more-colors", "select_color_color_button"),
     ("T", "Transparent", "transparent", "transparent_color_button"),
+    ("E", "Erase", "eraser", "eraser_color_button"),
 )
 TOOL_ICONS = {"Draw": "draw", "Fill": "fill", "Replace": "replace", "Pick": "pick", "Mask": "mask-rect",
               "": "tool-none"}
@@ -95,7 +96,9 @@ class ToolController:
         painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
         painter.drawPixmap(QtCore.QRect(0, 0, size, size), icons.icon(TOOL_ICONS.get(tool, "tool-none")).pixmap(48, 48))
         swatch = QtCore.QRect(size + 4, 4, size - 8, size - 8)
-        if rgba[3] == 0:  # transparent: checkerboard
+        if self.colorer.eraser_on:
+            painter.drawPixmap(swatch, icons.icon("eraser").pixmap(48, 48))
+        elif rgba[3] == 0:  # transparent: checkerboard
             painter.fillRect(swatch, QtGui.QColor("white"))
             half = swatch.width() // 2
             painter.fillRect(swatch.x(), swatch.y(), half, half, QtGui.QColor("#BBBBBB"))
@@ -103,12 +106,13 @@ class ToolController:
                              QtGui.QColor("#BBBBBB"))
         else:
             painter.fillRect(swatch, QtGui.QColor(*rgba[:3]))
-        painter.setPen(theme.color("muted"))
-        painter.drawRect(swatch)
+        if not self.colorer.eraser_on:
+            painter.setPen(theme.color("muted"))
+            painter.drawRect(swatch)
         painter.end()
         self.indicator.setPixmap(pixmap)
         keys = ", ".join(f"{key} {label.lower()}" for key, label, *_ in TOOLS)
-        colour = "transparent" if rgba[3] == 0 else f"R{rgba[0]} G{rgba[1]} B{rgba[2]}"
+        colour = "eraser" if self.colorer.eraser_on else "transparent" if rgba[3] == 0 else f"R{rgba[0]} G{rgba[1]} B{rgba[2]}"
         self.indicator.setToolTip(f"Active tool: {tool or 'none'} · color: {colour}\nHotkeys: {keys}")
 
 
@@ -116,6 +120,8 @@ class ToolController:
 CURSORS = {"Draw": ("cursor-draw", (1, 30)), "Fill": ("cursor-fill", (5, 26)),
            "Replace": ("cursor-replace", (1, 1)), "Pick": ("cursor-pick", (1, 30))}
 CURSOR_SIZE = 32
+ERASER_CURSOR = ("cursor-erase", (1, 24))  # instead of the pencil while the eraser is on
+ERASER_PAINT = "F48FB1"  # paint colour of the fill / replace cursor while the eraser is on
 TRANSPARENT_PAINT = "E0E0E0"  # paint colour shown for the transparent "colour"
 
 
@@ -178,13 +184,15 @@ class CanvasCursors:
 
     # --- cursor ---
     def paint_hex(self):
+        if self.colorer.eraser_on:
+            return ERASER_PAINT
         rgba = self.colorer.active_color
         return TRANSPARENT_PAINT if rgba[3] == 0 else "{:02X}{:02X}{:02X}".format(*rgba[:3])
 
     def update(self):
         tool = "Pick" if self.colorer.limit_color_choose_on else self.colorer.active_tool
         if tool in CURSORS:
-            name, hot = CURSORS[tool]
+            name, hot = ERASER_CURSOR if tool == "Draw" and self.colorer.eraser_on else CURSORS[tool]
             self.viewport.setCursor(make_cursor(name, hot, self.paint_hex(), self.viewport.devicePixelRatioF()))
         elif self.tool in CURSORS:  # tool switched off: back to the arrow (masks set their own cursor)
             if tool == "":
@@ -375,8 +383,12 @@ class ToolWheel(QtWidgets.QWidget):
             pix = icons.icon(icon_name).pixmap(48, 48)
             painter.drawPixmap(QtCore.QRectF(p.x() - 12, p.y() - 18, 24, 24), pix, QtCore.QRectF(pix.rect()))
             painter.setPen(theme.color("accentText") if on else theme.color("text"))
-            painter.drawText(QtCore.QRectF(p.x() - 45, p.y() + 6, 90, 16), QtCore.Qt.AlignmentFlag.AlignCenter,
-                             f"{label.split()[0]} ({key})")
+            text = f"{label.split()[0]} ({key})"
+            # long names at the sides move inwards, so that they stay inside the circle
+            room = max(math.sqrt(self.RADIUS ** 2 - (abs(p.y() + 14 - c.y()) + 8) ** 2)
+                       - painter.fontMetrics().horizontalAdvance(text) / 2 - 4, 0)
+            x = c.x() + min(max(p.x() - c.x(), -room), room)
+            painter.drawText(QtCore.QRectF(x - 45, p.y() + 6, 90, 16), QtCore.Qt.AlignmentFlag.AlignCenter, text)
         inner = QtCore.QRectF(c.x() - self.INNER, c.y() - self.INNER, 2 * self.INNER, 2 * self.INNER)
         painter.setPen(QtGui.QPen(theme.color("accentLine"), 1.5))
         painter.setBrush(theme.color("bg"))

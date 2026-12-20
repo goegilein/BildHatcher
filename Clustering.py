@@ -394,10 +394,12 @@ class ClusteringManager(QtCore.QObject):
     def _draw_preview(self):
         self._clear_items([self._cluster_item] if self._cluster_item is not None else [])
         self._cluster_item = None
+        if not self.section_visible():  # (worked out when it is shown: it takes seconds on large images)
+            return
         ids = self.cluster_ids()
         count = 0 if ids is None else int(ids.max()) + 1
         self.gui.cluster_count_label.setText(f"{count} cluster{'s' if count != 1 else ''}")
-        if ids is None or not (self.gui.cluster_preview_button.isChecked() and self.section_visible()):
+        if ids is None or not self.gui.cluster_preview_button.isChecked():
             return
         lut = np.array(PREVIEW_COLORS, dtype=np.uint8)
         rgba = np.zeros(ids.shape + (4,), dtype=np.uint8)

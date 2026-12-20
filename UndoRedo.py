@@ -9,15 +9,22 @@ import numpy as np
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 
-def restore_image(image_controller, data_handler, image_item, matrix, pixel_per_mm=None):
-    """Re-activate image_item and put matrix (and pixel size) back into its document.
-    Returns False if the image was removed from the list in the meantime (nothing is restored then)."""
+def activate_image(image_controller, image_item):
+    """Make image_item the active image again. Returns False if it was removed from the list in the meantime."""
     if image_item is not None and image_controller is not None:
         list_widget = image_controller.images_ListWidget
         if list_widget.row(image_item) < 0:
             return False  # restoring into whatever image is active now would corrupt it
         if list_widget.currentItem() is not image_item:
             list_widget.setCurrentItem(image_item)  # change_image activates its document
+    return True
+
+
+def restore_image(image_controller, data_handler, image_item, matrix, pixel_per_mm=None):
+    """Re-activate image_item and put matrix (and pixel size) back into its document.
+    Returns False if the image was removed from the list in the meantime (nothing is restored then)."""
+    if not activate_image(image_controller, image_item):
+        return False
     if pixel_per_mm is not None:
         data_handler.pixel_per_mm = pixel_per_mm
     data_handler.image_matrix = matrix.copy()
@@ -26,7 +33,7 @@ def restore_image(image_controller, data_handler, image_item, matrix, pixel_per_
 
 def _action_bytes(action):
     """Memory held by an undo action (its numpy image snapshots, also inside compound actions)."""
-    total = sum(v.nbytes for v in vars(action).values() if isinstance(v, np.ndarray))
+    total = action.extra_bytes + sum(v.nbytes for v in vars(action).values() if isinstance(v, np.ndarray))
     for value in vars(action).values():
         if isinstance(value, Action):
             total += _action_bytes(value)
@@ -37,6 +44,8 @@ def _action_bytes(action):
 
 class Action:
     """Base class for all undoable and redoable actions."""
+
+    extra_bytes = 0  # image data an action holds in other ways than as array attributes (see _action_bytes)
 
     def __init__(self, description="Action"):
         self.description = description
@@ -141,6 +150,41 @@ class ColorOverlayAction(Action):
             self.extra_redo()
 
 
+class EraseOverlaysAction(Action):
+    """Pixels of pending colour overlays were erased; overlays without any pixel left are taken out of the list."""
+
+    def __init__(self, scene, overlays, removed, description="Erase Overlays"):
+        """overlays: the list of pending overlays; removed: [(overlay, what its clear_pixels returned)]."""
+        super().__init__(description)
+        self.scene, self.overlays, self.removed = scene, overlays, removed
+        self.emptied = []  # [(index, overlay, parent)], the last one first
+        self.take_out_empty()
+
+    def take_out_empty(self):
+        changed = {overlay for overlay, _ in self.removed}
+        self.emptied = []
+        for index in range(len(self.overlays) - 1, -1, -1):
+            overlay = self.overlays[index]
+            if overlay in changed and overlay.is_empty():
+                self.emptied.append((index, overlay, overlay.parentItem()))
+                self.overlays.pop(index)
+                self.scene.removeItem(overlay)
+
+    def undo(self):
+        for index, overlay, parent in reversed(self.emptied):
+            overlay.setParentItem(parent)
+            if index < len(self.overlays):
+                overlay.stackBefore(self.overlays[index])  # back to its place between the others
+            self.overlays.insert(index, overlay)
+        for overlay, pixels in self.removed:
+            overlay.put_back(pixels)
+
+    def redo(self):
+        for overlay, pixels in self.removed:
+            overlay.remove_again(pixels)
+        self.take_out_empty()
+
+
 class ImprintColorOverlaysAction(Action):
     """
     Action that tracks imprinting color overlay items into the background pixel matrix.
@@ -148,18 +192,21 @@ class ImprintColorOverlaysAction(Action):
     """
 
     def __init__(self, data_handler, gui, image_controller,
-                 before_matrix, after_matrix, imprinted_items,
+                 image_shape, patches, imprinted_items,
                  scene, active_color_overlays_list,
                  image_item=None, description="Imprint Color Overlays", parent_items=None):
-        """parent_items: the parents of the overlays before they were imprinted. Pass them when the items were
+        """patches: [(x, y, RGBA block before, after)], the parts of the image that were painted on - on large images
+        a small part of what two copies of the image take. image_shape: (H, W) of the image they belong to.
+        parent_items: the parents of the overlays before they were imprinted. Pass them when the items were
         taken out of the scene already: QGraphicsScene.removeItem drops the parent, and an overlay put back
         without it lands in the scene unscaled (it showed up hugely enlarged after undoing an imprint)."""
         super().__init__(description)
         self.data_handler = data_handler
         self.gui = gui
         self.image_controller = image_controller
-        self.before_matrix = before_matrix.copy()
-        self.after_matrix = after_matrix.copy()
+        self.image_shape = tuple(image_shape)
+        self.patches = patches
+        self.extra_bytes = sum(before.nbytes + after.nbytes for _, _, before, after in patches)
         self.imprinted_items = list(imprinted_items)
         self.parent_items = list(parent_items) if parent_items is not None else \
             [item.parentItem() for item in self.imprinted_items]
@@ -167,12 +214,15 @@ class ImprintColorOverlaysAction(Action):
         self.active_color_overlays_list = active_color_overlays_list
         self.image_item = image_item
 
-    def _sync_matrix(self, matrix):
-        restore_image(self.image_controller, self.data_handler, self.image_item, matrix)
+    def _put(self, which):
+        """Put the blocks before (2) / after (3) the imprint into the image."""
+        if activate_image(self.image_controller, self.image_item) and self.data_handler.image_matrix is not None \
+                and self.data_handler.image_matrix.shape[:2] == self.image_shape:
+            self.data_handler.patch_image([(patch[0], patch[1], patch[which]) for patch in self.patches])
 
     def undo(self):
-        # 1. Restore previous pixel matrix
-        self._sync_matrix(self.before_matrix)
+        # 1. Restore the previous pixels
+        self._put(2)
         # 2. Re-add the overlay items to scene and active list
         for item, parent in zip(self.imprinted_items, self.parent_items):
             if parent is not None:
@@ -189,8 +239,8 @@ class ImprintColorOverlaysAction(Action):
                 self.active_color_overlays_list.remove(item)
             if item.scene() is not None:
                 self.scene.removeItem(item)
-        # 2. Re-apply imprinted matrix
-        self._sync_matrix(self.after_matrix)
+        # 2. Re-apply the imprinted pixels
+        self._put(3)
 
 
 class TGAddOverlayAction(Action):

@@ -9,7 +9,7 @@ import numpy as np
 from Database.database_main import DatabaseNavigatorWidget,NavigatorMode
 from HelperClasses import DBColorPalette
 import random
-from UndoRedo import ColorOverlayAction, ImprintColorOverlaysAction, ImageMatrixAction
+from UndoRedo import ColorOverlayAction, ImprintColorOverlaysAction, ImageMatrixAction, EraseOverlaysAction
 from core import fill, image_doc, palette
 from core import contours as contour_tools
 import ColorProfile
@@ -331,7 +331,7 @@ from PyQt6.QtGui import (QImage, QPixmap, QPainter, QPen, QColor,
                          QPainterPath, QBrush)
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                              QPushButton, QHBoxLayout, QGraphicsView, 
-                             QGraphicsScene, QGraphicsPixmapItem, QGraphicsPathItem,
+                             QGraphicsScene, QGraphicsPixmapItem,
                              QLabel, QSlider)
 from PyQt6.QtCore import Qt, QPointF
 
@@ -388,6 +388,8 @@ class ImageColorer(MaskTools, QtCore.QObject):
         self.gui = gui
         self.undo_manager = getattr(data_handler, "undo_manager", None)
         self.active_color = [255, 255, 255, 255]  # RGBA, alpha 0 = transparent (erases)
+        self.eraser_on = False  # the eraser is the active "colour": the tools remove colour overlays
+        self._erased = None     # while erasing: [(overlay, pixels removed from it)]
         self.limit_color_target = None  # the LimitColorPicker waiting for a click into the image
         self.state_callbacks = []  # P9.10: called after the active tool or colour changed (toolbar indicator)
 
@@ -409,15 +411,8 @@ class ImageColorer(MaskTools, QtCore.QObject):
         #Setup for pixel drawing
         self.pen_size = 1 # 1 pixel width
 
-        self.temp_path_item = None
-        self.current_path = None
-        # self.data_handler.active_color_overlays = [] # Stack for Vector Items (Lightweight). Tracking datahandler!
-
-        # Setup Pen for Pixel Art (Square Cap, No Aliasing)
-        self.pixel_pen = QPen(QColor("red"), self.pen_size)
-        self.pixel_pen.setCosmetic(False) # False = Scale with zoom (Width 1 means 1 image pixel, not 1 screen pixel)
-        # the pen only carries the paint (colour / transparent checker); the round tip is Brush.Stroke
-        self.stroke = None
+        self._stroke_item = None  # the Brush.PixelOverlay of the running stroke
+        self._pen_pixel = None    # last image pixel of the pen while drawing, else None
 
         # Add a label, input field and toggle button for drawing on the image
         self.toggle_draw_button = gui.toggle_draw_button
@@ -584,7 +579,20 @@ class ImageColorer(MaskTools, QtCore.QObject):
         transparent_btn.setFixedHeight(25)
         theme.on_change(lambda: transparent_btn.setIcon(icons.icon("transparent")))  # P11.3
         transparent_btn.clicked.connect(lambda checked: self.set_active_color(list(image_doc.TRANSPARENT)))
-        self.default_color_buttons_layout.addWidget(transparent_btn, 3, 0, 1, 3)
+
+        eraser_btn = QtWidgets.QPushButton(objectName="eraser_color_button")
+        eraser_btn.setProperty("styleClass", "IconButton")
+        icons.set_icon(eraser_btn, "eraser", size=18,
+                       tooltip="Erase: draw / fill / replace remove color overlays that are not imprinted yet; "
+                               "the image stays as it is")
+        eraser_btn.setFixedHeight(25)
+        theme.on_change(lambda: eraser_btn.setIcon(icons.icon("eraser")))
+        eraser_btn.clicked.connect(lambda checked: self.set_eraser())
+        row = QHBoxLayout()
+        row.setSpacing(max(self.default_color_buttons_layout.horizontalSpacing(), 0))
+        row.addWidget(transparent_btn)
+        row.addWidget(eraser_btn)
+        self.default_color_buttons_layout.addLayout(row, 3, 0, 1, 3)
     
     ### EVENT HANDLING METHODS ###
 
@@ -702,6 +710,9 @@ class ImageColorer(MaskTools, QtCore.QObject):
             else:
                 state = None
             
+            if self._pen_pixel is not None:  # switched by a hotkey while drawing: finish the stroke first
+                self.stop_color_drawing(None)
+
             # Reset all toggle states and buttons
             self.choose_color_on = False
             self.color_drawing_on = False
@@ -819,16 +830,15 @@ class ImageColorer(MaskTools, QtCore.QObject):
         return selected_color
 
     def set_active_color(self, color_list):
-        """color_list: [r, g, b] or [r, g, b, a]; a == 0 selects the transparent colour (eraser)."""
+        """color_list: [r, g, b] or [r, g, b, a]; a == 0 selects the transparent colour."""
+        self.eraser_on = False
         self.active_color = [int(v) for v in color_list] + [255] * (4 - len(color_list))
         if self.active_color[3] == 0:
             self.active_color = list(image_doc.TRANSPARENT)
-            self.pixel_pen.setBrush(QBrush(QPixmap.fromImage(self._checker_qimage(8, 8))))
             self.active_color_dislplay_edit.setText("Transparent")
             self.active_color_dislplay_edit.setStyleSheet("color: black; background-color: white")
             self._notify_state()
             return
-        self.pixel_pen.setColor(QColor(*self.active_color[:3]))
 
         #show chosen color in the color display
         color = QtGui.QColor(*self.active_color[:3])
@@ -836,6 +846,13 @@ class ImageColorer(MaskTools, QtCore.QObject):
         color_string = f"R{color.red()}, G{color.green()}, B{color.blue()}"
         self.active_color_dislplay_edit.setText(color_string)
         self.active_color_dislplay_edit.setStyleSheet(f"color: {opposite_color.name()}; background-color: {color.name()}")
+        self._notify_state()
+
+    def set_eraser(self):
+        """The eraser instead of a colour: draw / fill / replace remove pending colour overlays."""
+        self.eraser_on = True
+        self.active_color_dislplay_edit.setText("Erase")
+        self.active_color_dislplay_edit.setStyleSheet("color: black; background-color: white")
         self._notify_state()
 
     def _notify_state(self):
@@ -854,6 +871,7 @@ class ImageColorer(MaskTools, QtCore.QObject):
 
     @property
     def erasing(self):
+        """The active colour is transparent (cuts the image out when imprinted; not the eraser, see eraser_on)."""
         return self.active_color[3] == 0
 
     @staticmethod
@@ -931,13 +949,19 @@ class ImageColorer(MaskTools, QtCore.QObject):
         return chosen[0] if chosen else None
 
     def choose_limit_color(self, event):
-        """The clicked colour of the image becomes the limit colour."""
+        """The clicked colour: of the image, with the eraser of the overlay there (no overlay: keep waiting)."""
         image_matrix = self.data_handler.image_matrix
         if image_matrix is not None:
             h, w = image_matrix.shape[:2]
             x, y = self.data_handler.canvas_to_image_coords(event.position().x(), event.position().y())
             if 0 <= x < w and 0 <= y < h:
-                self.limit_color_target.set_color(image_matrix[y, x])
+                color = image_matrix[y, x]
+                if self.eraser_on:
+                    overlays, present = self._overlay_layer(x, y, 1, 1)
+                    if not present[0, 0]:
+                        return
+                    color = overlays[0, 0]
+                self.limit_color_target.set_color(color)
         self.end_limit_color_pick()
 
     ### COLORING METHODS ###
@@ -945,7 +969,6 @@ class ImageColorer(MaskTools, QtCore.QObject):
     def set_pen_size(self):
         size = self.gui.pen_width_spinbox.value()
         self.pen_size = size
-        self.pixel_pen.setWidth(size)
 
     def snap_to_pixel_grid(self, position: QPointF):
         """ 
@@ -958,64 +981,126 @@ class ImageColorer(MaskTools, QtCore.QObject):
         return QPointF(x, y)
 
     def start_color_drawing(self, event):
-        # self.is_currently_drawing = True
-        
-        # the image pixel under the mouse; the round pen tip is stamped there (Brush)
-        self.stroke = Brush.Stroke(self.pen_size, self._pixel_under(event), self._draw_filter())
-        self.current_path = self.stroke.path()
-
-        # in the clip layer of the image item: they move with it and are cut at the image edge
-        self.temp_path_item = QGraphicsPathItem(self.current_path,
-                                                getattr(self.gui, "image_clip_layer", None) or self.gui.image_item)
-        self.temp_path_item.setPen(QPen(Qt.PenStyle.NoPen))  # the painted pixels are filled, not stroked
-        self.temp_path_item.setBrush(self.pixel_pen.brush())
-        self.temp_path_item.erases = self.erasing
-        self.temp_path_item.setZValue(10) # Layer above image
-        
-        # self.gui.image_scene.addItem(self.temp_path_item)
-
-        # Add to vector stack for Undo
-        self.data_handler.active_color_overlays.append(self.temp_path_item)
+        if self.data_handler.image_matrix is None:
+            return
+        self._pen_pixel = self._pixel_under(event)  # the round pen tip is stamped there (Brush)
+        if self.eraser_on:
+            self._erased = []
+        else:
+            self._stroke_item = self._new_overlay()
+        self._pen_along([self._pen_pixel])
 
     def drag_color_drawing(self, event):
-        if self.temp_path_item and self.stroke is not None:
-            if self.stroke.line_to(self._pixel_under(event)):  # (nothing new on the same pixel)
-                self.current_path = self.stroke.path()
-                self.temp_path_item.setPath(self.current_path)
+        if self._pen_pixel is None:
+            return
+        pixel = self._pixel_under(event)
+        if pixel != self._pen_pixel:
+            points = Brush.line_pixels(self._pen_pixel, pixel)[1:]
+            self._pen_pixel = pixel
+            self._pen_along(points)
 
     def stop_color_drawing(self, event):
-        if self.temp_path_item is not None:
-            if self.stroke.region.isEmpty():  # draw mode: there was no pixel to paint
-                self.data_handler.active_color_overlays.remove(self.temp_path_item)
-                self.gui.image_scene.removeItem(self.temp_path_item)
-            elif self.undo_manager:
-                action = ColorOverlayAction(
-                    [self.temp_path_item],
-                    self.gui.image_scene,
-                    self.data_handler.active_color_overlays,
-                    description="Brush Stroke"
-                )
-                self.undo_manager.push_action(action)
-            self.temp_path_item = None
-            self.current_path = None
-            self.stroke = None
+        item, self._stroke_item, self._pen_pixel = self._stroke_item, None, None
+        if self._erased is not None:
+            self._finish_erasing("Erase Stroke")
+        if item is None:
+            return
+        if not item.tiles:  # outside the image, or the draw mode left no pixel to paint
+            self.gui.image_scene.removeItem(item)
+            return
+        self.data_handler.active_color_overlays.append(item)
+        if self.undo_manager:
+            self.undo_manager.push_action(ColorOverlayAction(
+                [item], self.gui.image_scene, self.data_handler.active_color_overlays, description="Brush Stroke"))
 
-    def _draw_filter(self):
-        """Draw mode: the pixels Brush.Stroke may paint, by the colours of the image (None = all)."""
-        mode = self.draw_mode_combobox.currentText()
+    def _pen_along(self, points):
+        """Paint / erase under the pen along these image pixels. Only the rectangle they cover is worked on; the draw
+        modes compare their colour with the image there, for the eraser with the overlays."""
         image = self.data_handler.image_matrix
-        if mode == "Regular" or image is None:
-            return None
-        limit_color, only_on = np.asarray(self.draw_limit_picker.color), mode == "Only on"
+        x, y, mask = Brush.segment_mask(points, self.pen_size)
+        left, top = max(-x, 0), max(-y, 0)
+        mask = mask[top:max(image.shape[0] - y, 0), left:max(image.shape[1] - x, 0)]  # inside the image
+        x, y = x + left, y + top
+        h, w = mask.shape
+        if not mask.size:
+            return
+        mode = self.draw_mode_combobox.currentText()
+        if mode != "Regular":
+            source = image[y:y + h, x:x + w] if self._erased is None else self._overlay_layer(x, y, w, h)[0]
+            on_color = np.all(source == np.asarray(self.draw_limit_picker.color), axis=2)
+            mask &= on_color if mode == "Only on" else ~on_color
+        if self._erased is not None:
+            self._erase_pixels(x, y, mask)
+            return
+        self._stroke_item.paint_pixels(x, y, mask, self._paint_values(x, y, w, h))
 
-        def allowed(x, y, w, h):
-            mask = np.zeros((h, w), bool)  # nothing outside the image
-            left, top = max(x, 0), max(y, 0)
-            part = image[top:max(y + h, 0), left:max(x + w, 0)]
-            mask[top - y:top - y + part.shape[0], left - x:left - x + part.shape[1]] = \
-                np.all(part == limit_color, axis=2) == only_on
-            return mask
-        return allowed
+    def _overlay_parent(self):
+        """Parent of the colour overlays: the clip layer of the image item. They move with the image, are cut at its
+        edge and lie above each other in the order in which they get imprinted."""
+        return getattr(self.gui, "image_clip_layer", None) or self.gui.image_item
+
+    def _new_overlay(self):
+        """An empty overlay for the active colour; filled with _paint_values."""
+        return Brush.PixelOverlay(self._overlay_parent(), self.erasing)
+
+    def _paint_values(self, x, y, w, h):
+        """Pixel values of the active colour for a rectangle of the image; transparent: a checkerboard (4 px squares)
+        aligned to the image, the look of 'will become transparent'."""
+        if not self.erasing:
+            return np.uint32(QColor(*self.active_color[:3]).rgba())
+        odd = (np.arange(y, y + h)[:, None] // 4 + np.arange(x, x + w) // 4) % 2
+        return np.where(odd, np.uint32(0xFFCCCCCC), np.uint32(0xFFFFFFFF))
+
+    ### ERASER: removes pending colour overlays, never the image ###
+
+    def _overlay_layer(self, x=0, y=0, w=None, h=None):
+        """The pending colour overlays as seen from above, in a rectangle of the image (default: all of it):
+        uint8 RGBA (h, w, 4) and a bool mask (h, w) of the pixels that have one. Overlays that make the image
+        transparent give image_doc.TRANSPARENT, as do the pixels without any."""
+        if w is None:
+            h, w = self.data_handler.image_matrix.shape[:2]
+        colors, present = np.zeros((h, w), np.uint32), np.zeros((h, w), bool)
+        for item in self.data_handler.active_color_overlays:
+            item.read(x, y, colors, present)
+        return cv2.cvtColor(colors.view(np.uint8).reshape(h, w, 4), cv2.COLOR_BGRA2RGBA), present
+
+    def _erase_pixels(self, x, y, mask):
+        """Remove the pixels of a bool mask (its first pixel at image pixel (x, y)) from all pending overlays."""
+        for item in self.data_handler.active_color_overlays:
+            removed = item.clear_pixels(x, y, mask)
+            if removed:
+                self._erased.append((item, removed))
+
+    def _finish_erasing(self, description):
+        """One undo step for what was erased, none if it was nothing."""
+        erased, self._erased = self._erased, None
+        if not erased:
+            return
+        if any(item is self.contour_overlay_item for item, _ in erased):
+            # the shown contours are ordinary overlay pixels from now on (as when imprinted)
+            self.contours_visible = False
+            self.contour_overlay_item = None
+            self._remove_contour_warnings()
+            self.draw_contour_button.setChecked(False)
+        action = EraseOverlaysAction(self.gui.image_scene, self.data_handler.active_color_overlays, erased, description)
+        if self.undo_manager:
+            self.undo_manager.push_action(action)
+
+    def erase_overlays(self, mask, description):
+        """Remove the pending colour overlays on the pixels of a bool mask (H, W) of the image (one undo step)."""
+        self._erased = []
+        self._erase_pixels(0, 0, mask)
+        self._finish_erasing(description)
+
+    def _region_at(self, x, y):
+        """Where fill / replace may work when (x, y) is clicked: inside the clicked mask, outside of all masks if
+        the background was clicked, None (everywhere) without masks."""
+        for mask in self.data_handler.masks_list:
+            if mask[y, x] == 1:
+                return mask == 1
+        if self.data_handler.masks_list:
+            return self.get_background_mask() == 1
+        return None
 
     def _pixel_under(self, event):
         """Image pixel (x, y) under the mouse of a canvas event."""
@@ -1035,18 +1120,18 @@ class ImageColorer(MaskTools, QtCore.QObject):
         h, w = image_matrix.shape[:2]
         if not (0 <= x_image < w and 0 <= y_image < h):
             return
+        region = self._region_at(x_image, y_image)
+        if self.eraser_on:
+            layer, overlays = self._overlay_layer()
+            if overlays[y_image, x_image]:
+                # the fill modes on the overlays; "Fill Lines" needs a fill colour, the eraser has none
+                self.erase_overlays(fill.fill_region(
+                    layer, (x_image, y_image), "Regular" if mode == "Fill Lines" else mode,
+                    tolerance=self.flood_fill_parameter_value, limit_color=self.fill_limit_picker.color,
+                    region=overlays if region is None else overlays & region, contour_mask=self.contour_mask), "Erase Area")
+            return
         if np.array_equal(image_matrix[y_image, x_image], self.active_color):
             return  # already the fill colour
-
-        # the fill stays inside the clicked mask, or outside of all masks if clicked on the background
-        region = None
-        for mask in self.data_handler.masks_list:
-            if mask[y_image, x_image] == 1:
-                region = mask == 1
-                break
-        else:
-            if self.data_handler.masks_list:
-                region = self.get_background_mask() == 1
 
         color_mask = fill.fill_region(
             image_matrix, (x_image, y_image), mode, tolerance=self.flood_fill_parameter_value,
@@ -1080,32 +1165,16 @@ class ImageColorer(MaskTools, QtCore.QObject):
         x_image, y_image = self.data_handler.canvas_to_image_coords(x_canvas, y_canvas)
         if not (0 <= x_image < w and 0 <= y_image < h): return
 
-        # Identify target color (RGB)
-        target_color = image_matrix[y_image, x_image].copy() 
-
-        #see if there are any masks and if the clicked pixel is inside one
-        active_mask = None
-        mask_matrix = np.full(image_matrix.shape, -1, dtype=np.int16)  # use signed sentinel so white pixels do not collide with invalid marker
-        for color_mask in self.data_handler.masks_list:
-            # if np.isnan(mask[y_img, x_img][0])==False:
-            if color_mask[y_image, x_image] == 1:
-                # Clicked inside a mask, do not replace color
-                active_mask = color_mask
-                mask_matrix[active_mask == 1] = image_matrix[active_mask == 1]
-                break
-
-        if active_mask is None:
-            if self.data_handler.masks_list:
-                active_mask = self.get_background_mask()
-                mask_matrix[active_mask == 1] = image_matrix[active_mask == 1]
-            else:
-                mask_matrix = image_matrix
-
-
-        # Create color_mask: which pixels are equal to the target color?
-        # np.all checks over the last axis (Color Channels)
-        # We compare only the first 3 channels (RGB), ignoring alpha
-        color_mask = np.all(mask_matrix == target_color, axis=2)
+        # all pixels of the clicked colour (RGBA), of the overlays with the eraser
+        source, present = self._overlay_layer() if self.eraser_on else (image_matrix, None)
+        color_mask = np.all(source == source[y_image, x_image], axis=2)
+        region = self._region_at(x_image, y_image)
+        if region is not None:
+            color_mask &= region
+        if self.eraser_on:
+            if present[y_image, x_image]:
+                self.erase_overlays(color_mask & present, "Erase Color")
+            return
 
         # Create overlay
         if np.any(color_mask):
@@ -1154,17 +1223,10 @@ class ImageColorer(MaskTools, QtCore.QObject):
         # Reshape back to image
         recolored_image = image_doc.with_rgb(image_matrix, recolored_pixels.reshape(image_matrix.shape[:2] + (3,)))
 
-        h, w = recolored_image.shape[:2]
-        img = QImage(recolored_image.data, w, h, w * 4, QImage.Format.Format_RGBA8888)
-        img = img.copy() # Important: data copy
-        
-        # This is not a transparent overlay, but a completely new image
-        # We simply place it on top.
-        overlay_item = QGraphicsPixmapItem(QPixmap.fromImage(img), self.gui.image_item)
-        overlay_item.setZValue(10)
-        
-        # overlay_item.setPos(self.gui.image_item.pos())
-        # self.gui.image_scene.addItem(overlay_item)
+        # a completely new image on top; transparent pixels stay empty
+        overlay_item = Brush.PixelOverlay(self._overlay_parent())
+        argb = np.ascontiguousarray(cv2.cvtColor(recolored_image, cv2.COLOR_RGBA2BGRA)).view(np.uint32)[..., 0]
+        overlay_item.paint_pixels(0, 0, recolored_image[..., 3] > 0, argb)
         self.data_handler.active_color_overlays.append(overlay_item)
         if self.undo_manager:
             action = ColorOverlayAction(
@@ -1176,79 +1238,37 @@ class ImageColorer(MaskTools, QtCore.QObject):
             self.undo_manager.push_action(action)
 
     def _create_overlay_from_mask(self, mask_boolean):
-        """
-        Efficiently converts a boolean mask (H, W) into a QGraphicsPixmapItem overlay.
-        """
-        # P6.5: the pixmap only covers the bounding box of the mask (placed there via setOffset)
-        rows, cols = np.flatnonzero(mask_boolean.any(axis=1)), np.flatnonzero(mask_boolean.any(axis=0))
-        y0, x0 = (rows[0], cols[0]) if len(rows) else (0, 0)
-        y1, x1 = (rows[-1] + 1, cols[-1] + 1) if len(rows) else (1, 1)
-        mask_boolean = mask_boolean[y0:y1, x0:x1]
+        """A colour overlay with the active colour on the pixels of a bool mask (H, W) of the image."""
+        item = self._new_overlay()
         h, w = mask_boolean.shape
-
-        # 1. Create RGBA array (4 channels: R, G, B, Alpha)
-        rgba_overlay = np.zeros((h, w, 4), dtype=np.uint8)
-
-        # 2./3. Only set pixels where the mask is True; transparent colour shows a checkerboard and erases on imprint
-        if self.erasing:
-            rgba_overlay[mask_boolean] = self._checker_rgba(y1, x1)[y0:y1, x0:x1][mask_boolean]  # pattern aligned to the image
-        else:
-            rgba_overlay[mask_boolean] = self.active_color
-        
-        # 4. Convert to QImage
-        # Format_RGBA8888 expects 4 bytes per pixel (R, G, B, A)
-        overlay_img = QImage(rgba_overlay.data, w, h, QImage.Format.Format_RGBA8888)
-        
-        # 5. Create QGraphicsItem as child of image item
-        pixmap_item = QGraphicsPixmapItem(QPixmap.fromImage(overlay_img), self.gui.image_item)
-        pixmap_item.setOffset(float(x0), float(y0))
-        pixmap_item.setZValue(10) # Above background
-        pixmap_item.erases = self.erasing
-        return pixmap_item
+        item.paint_pixels(0, 0, mask_boolean, self._paint_values(0, 0, w, h))
+        return item
 
     def imprint_color_overlays(self):
-        """
-        Bakes vector/overlay items into a pixel matrix and sends it to data_handler.
-        Does NOT update the image_item directly.
-        """
-        if not self.data_handler.active_color_overlays:
-            return 
-        
-        before_matrix = self.data_handler.image_matrix.copy() if self.data_handler.image_matrix is not None else None
-        imprinted_items = list(self.data_handler.active_color_overlays)
-
-
-        
-        # 1.-2. paint the overlays onto a copy of the current pixmap, then take them out of the scene
-        overlay_items = list(self.data_handler.active_color_overlays)
-        parents = [item.parentItem() for item in overlay_items]  # before removeItem drops them (undo puts them back)
-        result_pixmap = self._paint_pending_overlays(overlay_items)
-        for item in overlay_items:
+        """Paint the pending colour overlays into the image (one undo step). Only the tiles of the image that have
+        overlays are worked on."""
+        overlays = self.data_handler.active_color_overlays
+        if not overlays or self.data_handler.image_matrix is None:
+            return
+        items = list(overlays)
+        parents = [item.parentItem() for item in items]  # before removeItem drops them (undo puts them back)
+        patches = self._imprint_patches(items)
+        for item in items:
             if item.scene() is not None:
                 self.gui.image_scene.removeItem(item)
-
-        # 3. ensure lists are cleared
-        self.data_handler.active_color_overlays.clear()
+        overlays.clear()
         self.data_handler.text_overlays.clear()
         self.data_handler.geometry_overlays.clear()
 
-        # 4. QPixmap -> numpy
-        self.data_handler.image_matrix = self._pixmap_to_rgba(result_pixmap)  # the data handler binarizes the alpha
-
-        after_matrix = self.data_handler.image_matrix.copy()
-        if self.undo_manager and before_matrix is not None:
-            active_item = getattr(getattr(self.undo_manager, "image_controller", None), "active_image_item", None)
+        self.data_handler.patch_image([(x, y, after) for x, y, _, after in patches])
+        if self.undo_manager:
+            controller = getattr(self.undo_manager, "image_controller", None)
+            active_item = getattr(controller, "active_image_item", None)
             if active_item is None and hasattr(self.gui, "images_ListWidget"):
                 active_item = self.gui.images_ListWidget.currentItem()
-            action = ImprintColorOverlaysAction(
-                self.data_handler, self.gui, getattr(self.undo_manager, "image_controller", None),
-                before_matrix, after_matrix, imprinted_items,
-                self.gui.image_scene, self.data_handler.active_color_overlays,
-                image_item=active_item,
-                description="Imprint Color Overlays",
-                parent_items=parents,
-            )
-            self.undo_manager.push_action(action)
+            self.undo_manager.push_action(ImprintColorOverlaysAction(
+                self.data_handler, self.gui, controller, self.data_handler.image_matrix.shape[:2], patches, items,
+                self.gui.image_scene, overlays, image_item=active_item, parent_items=parents))
 
         #ensure to reset contours
         self.contours_visible = False
@@ -1260,66 +1280,33 @@ class ImageColorer(MaskTools, QtCore.QObject):
 
 
 
-    @staticmethod
-    def _pixmap_to_rgba(pixmap):
-        image = pixmap.toImage()
-        if image.format() != QImage.Format.Format_RGBA8888:
-            image = image.convertToFormat(QImage.Format.Format_RGBA8888)
-        width, height = image.width(), image.height()
-        ptr = image.bits()
-        ptr.setsize(height * width * 4)
-        return np.frombuffer(ptr, np.uint8).reshape((height, width, 4)).copy()  # python owns the data
-
-    def _paint_pending_overlays(self, overlay_items):
-        """A copy of the current image pixmap with `overlay_items` painted onto it in order (erasing items cut
-        out); the items stay in the scene."""
-        # always with alpha channel: erasing on a pixmap without alpha (Qt drops it for fully opaque images) gave black
-        image = self.gui.image_item.pixmap().toImage().convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
-        result_pixmap = QPixmap.fromImage(image, QtCore.Qt.ImageConversionFlag.NoOpaqueDetection)
-        painter = QPainter(result_pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        for item in overlay_items:
-            erases = getattr(item, "erases", False)
-            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut if erases
-                                       else QPainter.CompositionMode.CompositionMode_SourceOver)
-            if isinstance(item, QGraphicsPathItem):
-                painter.setPen(item.pen())
-                painter.setBrush(item.brush())  # pen strokes are filled pixel regions (Brush)
-                painter.drawPath(item.path())
-                painter.setBrush(QBrush())
-            elif isinstance(item, QGraphicsPixmapItem):
-                draw_point = (item.pos() + item.offset()).toPoint()
-                painter.drawPixmap(draw_point, item.pixmap())
-                
-            #this is text and geometries that do not have a direct painter method, but implement a custom one
-            elif hasattr(item, 'paint_to_painter'):
-                painter.save()
-                painter.translate(item.pos())
-                painter.setTransform(item.transform(), True)
-                item.paint_to_painter(painter)
-                painter.restore()
-            else:
-                # Fall back to a generic scene render if no direct painter method exists.
-                try:
-                    painter.save()
-                    painter.translate(item.pos())
-                    painter.setTransform(item.transform(), True)
-                    if hasattr(item, 'paint'):
-                        item.paint(painter, None, None)
-                    painter.restore()
-                except Exception:
-                    pass
-
-        painter.end()
-        return result_pixmap
+    def _imprint_patches(self, overlays):
+        """[(x, y, RGBA block before, after)] for every tile of the image that the overlays change."""
+        image = self.data_handler.image_matrix
+        by_tile = {}
+        for overlay in overlays:  # in the order in which they lie above each other
+            for key in overlay.tiles:
+                by_tile.setdefault(key, []).append(overlay)
+        patches = []
+        for (tx, ty), there in sorted(by_tile.items()):
+            x, y = tx * Brush.TILE, ty * Brush.TILE
+            before = image[y:y + Brush.TILE, x:x + Brush.TILE].copy()
+            h, w = before.shape[:2]
+            if not before.size:
+                continue  # beside the image
+            colors, present = np.zeros((h, w), np.uint32), np.zeros((h, w), bool)
+            for overlay in there:
+                overlay.read(x, y, colors, present)
+            after = cv2.cvtColor(colors.view(np.uint8).reshape(h, w, 4), cv2.COLOR_BGRA2RGBA)
+            after[~present] = before[~present]
+            patches.append((x, y, before, after))
+        return patches
 
     def restore_uncolored_image(self):
         if self.data_handler.active_color_overlays:
             for item in self.data_handler.active_color_overlays:
                 self.gui.image_scene.removeItem(item)
             self.data_handler.active_color_overlays.clear()
-            self.temp_path_item = None
-            self.current_path = None
 
     def undo_coloring(self, event=None):
         """ Handles both Vector Undo and Pixel Undo transparently via UndoRedoManager. """
