@@ -8,6 +8,8 @@ import time
 import numpy as np
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+from core import image_doc
+
 
 def activate_image(image_controller, image_item):
     """Make image_item the active image again. Returns False if it was removed from the list in the meantime."""
@@ -27,25 +29,66 @@ def restore_image(image_controller, data_handler, image_item, matrix, pixel_per_
         return False
     if pixel_per_mm is not None:
         data_handler.pixel_per_mm = pixel_per_mm
-    data_handler.image_matrix = matrix.copy()
+    if isinstance(matrix, image_doc.Runs):
+        matrix = matrix.image()
+    # no copy (images are never changed in place); a view, so it is another array object than the one before
+    data_handler.show_matrix(matrix[:])
     return True
 
 
-def _action_bytes(action):
-    """Memory held by an undo action (its numpy image snapshots, also inside compound actions)."""
-    total = action.extra_bytes + sum(v.nbytes for v in vars(action).values() if isinstance(v, np.ndarray))
-    for value in vars(action).values():
-        if isinstance(value, Action):
-            total += _action_bytes(value)
-        elif isinstance(value, list):
-            total += sum(_action_bytes(v) for v in value if isinstance(v, Action))
-    return total
+def _flat(actions):
+    """The actions and the ones inside them (compound actions)."""
+    for action in actions:
+        yield action
+        for value in vars(action).values():
+            if isinstance(value, Action):
+                yield from _flat([value])
+            elif isinstance(value, list):
+                yield from _flat([v for v in value if isinstance(v, Action)])
+
+
+def _snapshots(actions):
+    """The image snapshots of the actions, oldest first: {key: [(action, attribute name, snapshot)]}. An image that
+    several steps share (after one step = before the next one) has one key."""
+    found = {}
+    for action in _flat(actions):
+        for name, value in vars(action).items():
+            if isinstance(value, np.ndarray):
+                key = (value.__array_interface__["data"][0], value.shape)
+            elif isinstance(value, image_doc.Runs):
+                key = id(value)
+            else:
+                continue
+            found.setdefault(key, []).append((action, name, value))
+    return found
+
+
+def _stack_bytes(actions):
+    """Memory held by undo actions."""
+    return sum(action.extra_bytes for action in _flat(actions)) + \
+        sum(holders[0][2].nbytes for holders in _snapshots(actions).values())
+
+
+def _compress_oldest(actions, tried):
+    """Store the oldest uncompressed image of the actions as runs of one colour if that makes it a lot smaller.
+    tried: set of keys that were looked at already (extended). Returns False when nothing is left to try."""
+    for key, holders in _snapshots(actions).items():
+        image = holders[0][2]
+        if key in tried or not isinstance(image, np.ndarray) or image.ndim != 3 or image.shape[2] != 4:
+            continue
+        tried.add(key)
+        runs = image_doc.Runs(image)
+        if runs.nbytes < image.nbytes / 4:
+            for action, name, _ in holders:
+                setattr(action, name, runs)
+        return True
+    return False
 
 
 class Action:
     """Base class for all undoable and redoable actions."""
 
-    extra_bytes = 0  # image data an action holds in other ways than as array attributes (see _action_bytes)
+    extra_bytes = 0  # image data an action holds in other ways than as array attributes (see _stack_bytes)
 
     def __init__(self, description="Action"):
         self.description = description
@@ -84,12 +127,13 @@ class ImageMatrixAction(Action):
                  before_matrix, after_matrix,
                  before_pixel_per_mm, after_pixel_per_mm,
                  image_item=None, description="Image Edit"):
+        """The matrices are kept without a copy: images are never changed in place."""
         super().__init__(description)
         self.data_handler = data_handler
         self.gui = gui
         self.image_controller = image_controller
-        self.before_matrix = before_matrix.copy() if before_matrix is not None else None
-        self.after_matrix = after_matrix.copy() if after_matrix is not None else None
+        self.before_matrix = before_matrix
+        self.after_matrix = after_matrix
         self.before_pixel_per_mm = before_pixel_per_mm
         self.after_pixel_per_mm = after_pixel_per_mm
         self.image_item = image_item
@@ -185,7 +229,34 @@ class EraseOverlaysAction(Action):
         self.take_out_empty()
 
 
-class ImprintColorOverlaysAction(Action):
+class ImagePatchAction(Action):
+    """A change of some parts of the image. Holds only these parts - on large images a small part of what two copies
+    of the image take."""
+
+    def __init__(self, data_handler, image_controller, image_shape, patches, image_item=None, description="Image Edit"):
+        """patches: [(x, y, RGBA block before, after)]. image_shape: (H, W) of the image they belong to."""
+        super().__init__(description)
+        self.data_handler = data_handler
+        self.image_controller = image_controller
+        self.image_shape = tuple(image_shape[:2])
+        self.patches = patches
+        self.extra_bytes = sum(before.nbytes + after.nbytes for _, _, before, after in patches)
+        self.image_item = image_item
+
+    def _put(self, which):
+        """Put the blocks before (2) / after (3) the change into the image."""
+        if activate_image(self.image_controller, self.image_item) and self.data_handler.image_matrix is not None \
+                and self.data_handler.image_matrix.shape[:2] == self.image_shape:
+            self.data_handler.patch_image([(patch[0], patch[1], patch[which]) for patch in self.patches])
+
+    def undo(self):
+        self._put(2)
+
+    def redo(self):
+        self._put(3)
+
+
+class ImprintColorOverlaysAction(ImagePatchAction):
     """
     Action that tracks imprinting color overlay items into the background pixel matrix.
     Undo restores the previous image matrix and resurrects the overlays on the scene.
@@ -195,30 +266,16 @@ class ImprintColorOverlaysAction(Action):
                  image_shape, patches, imprinted_items,
                  scene, active_color_overlays_list,
                  image_item=None, description="Imprint Color Overlays", parent_items=None):
-        """patches: [(x, y, RGBA block before, after)], the parts of the image that were painted on - on large images
-        a small part of what two copies of the image take. image_shape: (H, W) of the image they belong to.
+        """image_shape, patches: see ImagePatchAction.
         parent_items: the parents of the overlays before they were imprinted. Pass them when the items were
         taken out of the scene already: QGraphicsScene.removeItem drops the parent, and an overlay put back
         without it lands in the scene unscaled (it showed up hugely enlarged after undoing an imprint)."""
-        super().__init__(description)
-        self.data_handler = data_handler
-        self.gui = gui
-        self.image_controller = image_controller
-        self.image_shape = tuple(image_shape)
-        self.patches = patches
-        self.extra_bytes = sum(before.nbytes + after.nbytes for _, _, before, after in patches)
+        super().__init__(data_handler, image_controller, image_shape, patches, image_item, description)
         self.imprinted_items = list(imprinted_items)
         self.parent_items = list(parent_items) if parent_items is not None else \
             [item.parentItem() for item in self.imprinted_items]
         self.scene = scene
         self.active_color_overlays_list = active_color_overlays_list
-        self.image_item = image_item
-
-    def _put(self, which):
-        """Put the blocks before (2) / after (3) the imprint into the image."""
-        if activate_image(self.image_controller, self.image_item) and self.data_handler.image_matrix is not None \
-                and self.data_handler.image_matrix.shape[:2] == self.image_shape:
-            self.data_handler.patch_image([(patch[0], patch[1], patch[which]) for patch in self.patches])
 
     def undo(self):
         # 1. Restore the previous pixels
@@ -325,29 +382,20 @@ class TGTransformOverlayAction(Action):
         self._apply_state(self.after_state)
 
 
-class TGImprintOverlaysAction(Action):
+class TGImprintOverlaysAction(ImagePatchAction):
     """Action for imprinting selected Text / Geometry overlays."""
 
-    def __init__(self, data_handler, gui, image_controller,
+    def __init__(self, data_handler, image_controller,
                  overlay_manager, overlay_store,
-                 before_matrix, after_matrix, imprinted_items,
+                 image_shape, patches, imprinted_items,
                  image_item=None, description="Imprint Text & Geometries"):
-        super().__init__(description)
-        self.data_handler = data_handler
-        self.gui = gui
-        self.image_controller = image_controller
+        super().__init__(data_handler, image_controller, image_shape, patches, image_item, description)
         self.overlay_manager = overlay_manager
         self.overlay_store = overlay_store
-        self.before_matrix = before_matrix.copy()
-        self.after_matrix = after_matrix.copy()
         self.imprinted_items = list(imprinted_items)
-        self.image_item = image_item
-
-    def _sync_matrix(self, matrix):
-        restore_image(self.image_controller, self.data_handler, self.image_item, matrix)
 
     def undo(self):
-        self._sync_matrix(self.before_matrix)
+        self._put(2)
         for item in self.imprinted_items:
             self.overlay_store.add_item(item)
         self.overlay_manager._sync_data_handler_lists()
@@ -360,7 +408,7 @@ class TGImprintOverlaysAction(Action):
         self.overlay_manager._sync_data_handler_lists()
         self.overlay_manager._update_overlay_list()
         self.overlay_manager._update_ui_from_selected()
-        self._sync_matrix(self.after_matrix)
+        self._put(3)
 
 
 class UndoRedoManager(QtCore.QObject):
@@ -419,8 +467,11 @@ class UndoRedoManager(QtCore.QObject):
             return
 
         self.undo_stack.append(action)
+        tried = set()
+        while _stack_bytes(self.undo_stack) > self.max_stack_bytes and _compress_oldest(self.undo_stack, tried):
+            pass
         while len(self.undo_stack) > 1 and (len(self.undo_stack) > self.max_stack_size
-                                             or sum(map(_action_bytes, self.undo_stack)) > self.max_stack_bytes):
+                                             or _stack_bytes(self.undo_stack) > self.max_stack_bytes):
             self.undo_stack.pop(0)
 
         self.redo_stack.clear()
@@ -513,7 +564,7 @@ class UndoRedoManager(QtCore.QObject):
             yield
             return
 
-        before_matrix = self.data_handler.image_matrix.copy() if self.data_handler.image_matrix is not None else None
+        before_matrix = self.data_handler.image_matrix  # no copy: images are never changed in place
         before_ppm = self.data_handler.pixel_per_mm
         active_item = target_item
         if active_item is None and self.image_controller is not None:
@@ -521,7 +572,7 @@ class UndoRedoManager(QtCore.QObject):
 
         yield
 
-        after_matrix = self.data_handler.image_matrix.copy() if self.data_handler.image_matrix is not None else None
+        after_matrix = self.data_handler.image_matrix
         after_ppm = self.data_handler.pixel_per_mm
 
         if before_matrix is not None and after_matrix is not None:
@@ -529,7 +580,8 @@ class UndoRedoManager(QtCore.QObject):
             changed = False
             if before_matrix.shape != after_matrix.shape or before_ppm != after_ppm:
                 changed = True
-            elif not np.array_equal(before_matrix, after_matrix):
+            elif before_matrix is not after_matrix and \
+                    not np.array_equal(image_doc.packed(before_matrix), image_doc.packed(after_matrix)):
                 changed = True
 
             if changed:

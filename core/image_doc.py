@@ -3,10 +3,12 @@
 Images are uint8 RGBA arrays (H, W, 4) with a binary alpha: 255 = opaque (hatched), 0 = transparent
 (background, never hatched). Transparent pixels are always stored as (0, 0, 0, 0), so a whole pixel can be
 compared as one value. `normalize` establishes this invariant and is applied whenever an image is stored.
+Stored images are never changed in place (undo steps and the restore state share them): edit a copy and store that.
 """
 from dataclasses import dataclass, field
 from typing import Optional
 
+import cv2
 import numpy as np
 
 TRANSPARENT = (0, 0, 0, 0)
@@ -74,20 +76,69 @@ def color_counts(image):
     return colors[opaque], counts[opaque]
 
 
+def equal_pixels(image, color):
+    """bool (H, W): the pixels of an RGBA image that have exactly this RGBA colour (None: no pixel)."""
+    if color is None:
+        return np.zeros(image.shape[:2], dtype=bool)
+    r, g, b, a = (int(v) for v in color)
+    return packed(image) == np.uint32(a << 24 | b << 16 | g << 8 | r)
+
+
+def content_box(mask):
+    """(x0, y0, x1, y1) around the set pixels of a bool (H, W) mask, None if there are none."""
+    rows, cols = np.flatnonzero(mask.any(axis=1)), np.flatnonzero(mask.any(axis=0))
+    if not len(rows):
+        return None
+    return int(cols[0]), int(rows[0]), int(cols[-1]) + 1, int(rows[-1]) + 1
+
+
+class Runs:
+    """An RGBA image stored as runs of one colour (lossless). Drawings take a few percent of their size this way."""
+
+    def __init__(self, image):
+        pixels = packed(image).reshape(-1)
+        self.shape = image.shape
+        self.starts = np.concatenate([[0], np.flatnonzero(pixels[1:] != pixels[:-1]) + 1])
+        self.colors = pixels[self.starts]
+        self.nbytes = self.starts.nbytes + self.colors.nbytes
+
+    def image(self):
+        pixels = np.zeros(self.shape[0] * self.shape[1], "<u4")
+        pixels[self.starts] = self.colors
+        pixels[self.starts[1:]] ^= self.colors[:-1]  # only the changes: accumulated they give the colours again
+        return _unpacked(np.bitwise_xor.accumulate(pixels, out=pixels).reshape(self.shape[:2]))
+
+
 def opaque_mask(image):
     return image[..., 3] > 0
 
 
 def rgb_filled(image, fill=255):
     """RGB copy with transparent pixels set to `fill` (input for filters that need every pixel)."""
-    rgb = image[..., :3].copy()
-    rgb[image[..., 3] == 0] = fill
-    return rgb
+    pixels = packed(image)
+    filled = np.where(pixels < np.uint32(1 << 24), np.uint32(int(fill) * 0x010101), pixels)
+    return cv2.cvtColor(_unpacked(filled), cv2.COLOR_RGBA2RGB)
 
 
 def with_rgb(image, rgb):
     """New RGBA image with the colours of `rgb` and the alpha of `image`."""
-    return normalize(np.dstack([np.asarray(rgb, dtype=np.uint8), image[..., 3]]))
+    pixels = packed(cv2.cvtColor(np.ascontiguousarray(rgb, dtype=np.uint8), cv2.COLOR_RGB2RGBA))
+    return _unpacked(np.where(packed(image) >= np.uint32(ALPHA_THRESHOLD << 24), pixels, np.uint32(0)))
+
+
+def inverted(image):
+    """Normalized image with inverted colours; transparent pixels stay transparent."""
+    pixels = packed(image)
+    return _unpacked(np.where(pixels >= _OPAQUE, pixels ^ np.uint32(0xFFFFFF), np.uint32(0)))
+
+
+def brighter_than(image, threshold):
+    """bool (H, W): mean of R, G and B > threshold."""
+    out = np.empty(image.shape[:2], dtype=bool)
+    for y in range(0, len(out), 256):  # in parts: large images would need many times their size in memory
+        p = packed(image[y:y + 256])
+        out[y:y + 256] = (p & 255) + ((p >> 8) & 255) + ((p >> 16) & 255) > 3 * threshold
+    return out
 
 
 def composite(image, background=255):
@@ -107,9 +158,10 @@ class ImageDocument:
     puzzle: Optional[dict] = None  # Puzzler: {"mode", "pieces", "seed"} - the cut lines span the whole image
 
     def __post_init__(self):
-        # normalize() copies, so edits can never leak into the restore state
+        # Images are never changed in place (every edit stores a new array), so both can be the same array
+        same = self.image_matrix is self.original_image_matrix
         self.image_matrix = normalize(self.image_matrix)
-        self.original_image_matrix = normalize(self.original_image_matrix)
+        self.original_image_matrix = self.image_matrix if same else normalize(self.original_image_matrix)
 
     def default_center(self):
         h, w = self.image_matrix.shape[:2]

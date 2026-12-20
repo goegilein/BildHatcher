@@ -286,7 +286,7 @@ class ImageAdjuster:
                 image = self.data_handler.image_matrix
                 if image is not None:
                     self.last_adjustment = "invert"
-                    self.set_handler_data(image_doc.with_rgb(image, 255 - image[..., :3]))
+                    self.set_handler_data(image_doc.inverted(image))
         except Exception:
             log.exception("Error inverting colors")
     def restore_original_color(self):
@@ -1027,7 +1027,7 @@ class ImageColorer(MaskTools, QtCore.QObject):
         mode = self.draw_mode_combobox.currentText()
         if mode != "Regular":
             source = image[y:y + h, x:x + w] if self._erased is None else self._overlay_layer(x, y, w, h)[0]
-            on_color = np.all(source == np.asarray(self.draw_limit_picker.color), axis=2)
+            on_color = image_doc.equal_pixels(source, self.draw_limit_picker.color)
             mask &= on_color if mode == "Only on" else ~on_color
         if self._erased is not None:
             self._erase_pixels(x, y, mask)
@@ -1167,7 +1167,7 @@ class ImageColorer(MaskTools, QtCore.QObject):
 
         # all pixels of the clicked colour (RGBA), of the overlays with the eraser
         source, present = self._overlay_layer() if self.eraser_on else (image_matrix, None)
-        color_mask = np.all(source == source[y_image, x_image], axis=2)
+        color_mask = image_doc.equal_pixels(source, source[y_image, x_image])
         region = self._region_at(x_image, y_image)
         if region is not None:
             color_mask &= region

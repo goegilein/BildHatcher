@@ -86,7 +86,11 @@ UPDATE_GOLDEN=1 python -m pytest tests/test_characterization.py
 | `docs/` | This README and `Data-Architecture.pptx` (modules, image model, toolpath data model, pipeline); `docs/archive/` holds finished plans (`REVISION_PLAN.md`: revision 2.0) |
 
 Images are RGBA with a binary alpha: transparent pixels are background and never hatched (see
-`core/image_doc.py`). Toolpaths are lists of `Layer`s (one per colour) with polylines as numpy arrays
+`core/image_doc.py`). Image arrays are never changed in place: every edit stores a new array, so undo steps, the
+restore state and the colour count can share them without copies. Work on whole pixels (`image_doc.packed`) instead of
+the four channels and pass changes of a part of the image to `DataHandler.patch_image` (undo: `ImagePatchAction`) - on
+large images this is many times faster. When the undo steps need too much memory, the older images are stored as runs
+of one colour (`image_doc.Runs`) before any step is dropped. Toolpaths are lists of `Layer`s (one per colour) with polylines as numpy arrays
 (`core/toolpath.py`).
 
 ## User folder
