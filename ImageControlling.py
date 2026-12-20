@@ -12,6 +12,7 @@ from PyQt6.QtSvg import QSvgRenderer
 from PyQt6 import uic
 from PIL import Image
 import math
+import cv2
 import numpy as np
 import io
 from collections import defaultdict
@@ -246,7 +247,7 @@ class BaseFunctions:
                 return
         with self._record_matrix("Bright Colors to Transparent"):
             image = self.data_handler.image_matrix.copy()
-            image[image[..., :3].mean(axis=-1) > threshold] = 0
+            image_doc.packed(image)[image_doc.brighter_than(image, threshold)] = 0
             self.data_handler.image_matrix = image
 
     def open_new_blank(self):
@@ -385,8 +386,7 @@ class BaseFunctions:
     def split_colors(self):
         """One new image per colour; all other pixels transparent."""
         current_image_matrix = self.get_active_image_matrix()
-        packed = np.ascontiguousarray(current_image_matrix).view(np.uint32)[..., 0]
-        colors = np.unique(packed[current_image_matrix[..., 3] > 0])
+        colors = image_doc.color_counts(current_image_matrix)[0]
         if len(colors) > 10:
             reply = QtWidgets.QMessageBox.question(
                 self.gui, "Too many colors",
@@ -402,8 +402,10 @@ class BaseFunctions:
         source = self.get_active_img_obj()
         self.add_listbox_item(self._inherit_center(ImageDocument(current_image_matrix, current_image_matrix, ppm, ppm_original), source), image_name + "_unsplit", set_selected=True)
         for color in colors:
-            layer = np.where((packed == color)[..., None], current_image_matrix, 0).astype(np.uint8)
-            rgb = tuple(int(v) for v in np.array([color], np.uint32).view(np.uint8)[:3])
+            rgba = tuple(int(v) for v in np.array([color], np.uint32).view(np.uint8))
+            layer = np.zeros_like(current_image_matrix)
+            image_doc.packed(layer)[image_doc.equal_pixels(current_image_matrix, rgba)] = color
+            rgb = rgba[:3]
             self.add_listbox_item(self._inherit_center(ImageDocument(layer, layer, ppm, ppm_original), source), str(rgb))
         self.changeing_image = False
 
@@ -425,7 +427,7 @@ class BaseFunctions:
             img_obj = self.get_active_img_obj()
             h, w = img_obj.image_matrix.shape[:2]
             x, y = img_obj.hatch_center()
-            img_obj.image_matrix = operation(img_obj.image_matrix).copy()
+            img_obj.image_matrix = operation(img_obj.image_matrix)  # (a new array)
             img_obj.set_center(*move_center(x, y, w, h))
             img_obj.hatch_masks = hatch_masks.map_points(img_obj.hatch_masks, lambda px, py: move_center(px, py, w, h),
                                                          mirror)
@@ -447,23 +449,24 @@ class BaseFunctions:
         if pixels <= 0 or self.active_image_item is None:
             return
         self._transform_image(f"Expand Image ({pixels} px)",
-                              lambda m: np.pad(m, ((pixels, pixels), (pixels, pixels), (0, 0)), constant_values=0),
+                              lambda m: cv2.copyMakeBorder(m, pixels, pixels, pixels, pixels, cv2.BORDER_CONSTANT,
+                                                           value=image_doc.TRANSPARENT),
                               lambda x, y, w, h: (x + pixels, y + pixels))
         self.update_dimension_fields()
 
     def rot_image_180(self):
-        self._transform_image("Rotate 180°", lambda m: np.flipud(np.fliplr(m)),
+        self._transform_image("Rotate 180°", lambda m: cv2.flip(m, -1),
                               lambda x, y, w, h: (w - 1 - x, h - 1 - y))
 
     def rot_image_90_clockwise(self):
-        self._transform_image("Rotate 90° CW", lambda m: np.rot90(m, k=-1),  # Rotate 90 degrees clockwise
+        self._transform_image("Rotate 90° CW", lambda m: cv2.rotate(m, cv2.ROTATE_90_CLOCKWISE),
                               lambda x, y, w, h: (h - 1 - y, x))
 
     def mirror_image_horizontal(self):
-        self._transform_image("Mirror Horizontal", np.fliplr, lambda x, y, w, h: (w - 1 - x, y), mirror=True)
+        self._transform_image("Mirror Horizontal", lambda m: cv2.flip(m, 1), lambda x, y, w, h: (w - 1 - x, y), mirror=True)
 
     def mirror_image_vertical(self):
-        self._transform_image("Mirror Vertical", np.flipud, lambda x, y, w, h: (x, h - 1 - y), mirror=True)
+        self._transform_image("Mirror Vertical", lambda m: cv2.flip(m, 0), lambda x, y, w, h: (x, h - 1 - y), mirror=True)
 
     def _inherit_center(self, img_obj, source=None, offset=None):
         """A new image made from `source` (default: the active one) keeps its hatch centre; offset (dx, dy): the new
@@ -581,24 +584,18 @@ class BaseFunctions:
     def crop_background(self):
         #store data first
         
-        # Create a copy of the image matrix
-        image_matrix = self.data_handler.image_matrix.copy()
+        image_matrix = self.data_handler.image_matrix
         
         # Get the bounding box of the image
         h, w = image_matrix.shape[:2]
         
-        background_mask = image_matrix[..., 3] == 0
-        
         # Find the bounding rectangle of the non-background pixels
-        rows = np.where(~background_mask)[0]
-        cols = np.where(~background_mask)[1]
-        
-        if len(rows) == 0 or len(cols) == 0:
+        box = image_doc.content_box(image_doc.packed(image_matrix) != 0)
+        if box is None:
             QtWidgets.QMessageBox.warning(self.gui, "Empty Image", "The image contains only background pixels.")
             return
         
-        row_min, row_max = rows.min(), rows.max()
-        col_min, col_max = cols.min(), cols.max()
+        col_min, row_min, col_max, row_max = box[0], box[1], box[2] - 1, box[3] - 1
 
         # Extract the bounding rectangle plus one pixel of background all around (outlines / contours need it);
         # where the content touches the image edge, a transparent pixel is added
@@ -707,7 +704,7 @@ class BaseFunctions:
 
     #simple getter and setter functions for active image properties
     def get_active_image_matrix(self):
-        return self.active_image_item.data(QtCore.Qt.ItemDataRole.UserRole).image_matrix.copy()
+        return self.active_image_item.data(QtCore.Qt.ItemDataRole.UserRole).image_matrix  # (not to be changed)
     
     def get_active_original_image_matrix(self):
         return self.active_image_item.data(QtCore.Qt.ItemDataRole.UserRole).original_image_matrix.copy()

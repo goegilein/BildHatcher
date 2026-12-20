@@ -15,7 +15,7 @@ import CustomUiElements
 from PyQt6.QtCore import QRectF
 from PyQt6.QtGui import QImage, QPixmap
 
-from UndoRedo import Action, ImageMatrixAction
+from UndoRedo import Action, ImagePatchAction
 from core import image_doc
 
 
@@ -1120,11 +1120,9 @@ class MaskTools:
         description = "Lift Mask as Copy" if copy else "Lift Mask"
         image_action = None
         if not copy:
-            before_image = image.copy()
-            hole = image.copy()
-            hole[mask == 1] = image_doc.TRANSPARENT  # the place is free as soon as the mask is lifted
-            self.data_handler.image_matrix = hole
-            image_action = self._image_action(before_image, self.data_handler.image_matrix.copy(), description)
+            hole = image[y0:y1, x0:x1].copy()
+            hole[inside] = image_doc.TRANSPARENT  # the place is free as soon as the mask is lifted
+            image_action = self._change_image(int(x0), int(y0), hole, description)
         self._push_mask_action(before, self._mask_snapshot([info]), image_action, description)
         self.update_lift_controls()
 
@@ -1139,8 +1137,8 @@ class MaskTools:
             return
         infos = [self.data_handler.mask_info[i] for i in indices]
         before = self._mask_snapshot(infos)
-        before_image = self.data_handler.image_matrix.copy()
-        image = before_image.copy()
+        image = self.data_handler.image_matrix.copy()
+        changed = []  # (x0, y0, x1, y1) of every mask
         h, w = image.shape[:2]
         for i in indices:
             info, mask = self.data_handler.mask_info[i], self.data_handler.masks_list[i]
@@ -1149,15 +1147,20 @@ class MaskTools:
             pixels = lift['crop'][sy, sx]
             opaque = pixels[:, 3] > 0                  # lifted pixels that are not transparent
             image[qy[opaque], qx[opaque]] = pixels[opaque]
+            if len(qy):
+                changed.append((qx.min(), qy.min(), qx.max() + 1, qy.max() + 1))
             new_mask = np.zeros_like(mask)              # the mask moves (and turns) along, pixel for pixel
             new_mask[qy, qx] = 1
             self.data_handler.masks_list[i] = new_mask
             self._transform_mask_info(i, lift)
             self._remove_lift_items(i)
-        self.data_handler.image_matrix = image
+        image_action = None
+        if changed:
+            boxes = np.array(changed)
+            (x0, y0), (x1, y1) = boxes[:, :2].min(axis=0).tolist(), boxes[:, 2:].max(axis=0).tolist()
+            image_action = self._change_image(x0, y0, image[y0:y1, x0:x1].copy(), description)
         self.refresh_mask_outlines()
         self.update_masks_list_widget_keep_selection(self.editing_mask_index)
-        image_action = self._image_action(before_image, self.data_handler.image_matrix.copy(), description)
         self._push_mask_action(before, self._mask_snapshot(infos), image_action, description)
         self.update_lift_controls()
 
@@ -1452,14 +1455,17 @@ class MaskTools:
         if self.undo_manager:
             self.undo_manager.push_action(MaskListAction(self, before, after, description))
 
-    def _image_action(self, before, after, description):
+    def _change_image(self, x, y, block, description):
+        """Put the RGBA block into the image at (x, y); returns the undo action for it."""
+        image = self.data_handler.image_matrix
+        h, w = block.shape[:2]
+        patches = [(x, y, image[y:y + h, x:x + w].copy(), block)]
+        self.data_handler.patch_image([(x, y, block)])
         controller = getattr(self.undo_manager, "image_controller", None) if self.undo_manager else None
         item = getattr(controller, "active_image_item", None)
         if item is None and hasattr(self.gui, "images_ListWidget"):
             item = self.gui.images_ListWidget.currentItem()
-        ppm = self.data_handler.pixel_per_mm
-        return ImageMatrixAction(self.data_handler, self.gui, controller, before, after, ppm, ppm,
-                                 image_item=item, description=description)
+        return ImagePatchAction(self.data_handler, controller, image.shape, patches, item, description)
 
     def _push_mask_action(self, before, after, image_action, description):
         if self.undo_manager:

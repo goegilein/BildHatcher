@@ -113,11 +113,12 @@ def map_points(masks, point_map, mirror=False):
     return out
 
 
-def image_colors(image):
-    """The opaque colours (r, g, b) of an RGBA image, most frequent first."""
+def image_colors(image, color_counts=None):
+    """The opaque colours (r, g, b) of an RGBA image, most frequent first. color_counts: image_doc.color_counts of
+    the image if known."""
     if image is None:
         return []
-    colors, counts = image_doc.color_counts(image)
+    colors, counts = color_counts or image_doc.color_counts(image)
     keys = ((colors & 255) << 16) | (colors & 0xFF00) | ((colors >> 16) & 255)  # r, g, b from the highest byte on
     order = np.lexsort((keys, -counts))  # equally frequent ones by r, g, b
     return [(int(k >> 16), int((k >> 8) & 255), int(k & 255)) for k in keys[order]]
@@ -133,7 +134,12 @@ def cluster_ids(image, color, masks):
     """Cluster id per pixel of `color` (-1 elsewhere) as Smart Hatching will hatch it: the connected areas of the
     colour, cut by the hatch masks of that colour (image orientation)."""
     from core import smart_hatch
-    labels = np.where(color_pixels(image, color), 0, -1).astype(np.int32)
-    rasters = [rasterize(m, labels.shape) for m in masks if tuple(m["color"]) == tuple(color[:3])]
+    pixels = color_pixels(image, color)
+    rasters = [rasterize(m, pixels.shape) for m in masks if tuple(m["color"]) == tuple(color[:3])]
+    if not rasters:
+        ids = cv2.connectedComponents(pixels.astype(np.uint8), connectivity=8)[1]
+        ids -= 1
+        return ids
+    labels = np.where(pixels, np.int32(0), np.int32(-1))
     labels, targets = smart_hatch.split_sections(labels, 0, rasters)
     return smart_hatch.cluster_map(labels, targets)

@@ -201,8 +201,12 @@ class ClusteringManager(QtCore.QObject):
         image = self.data_handler.image_matrix
         if image is None:
             return []
-        colors = set(hatch_masks.image_colors(image))
+        colors = set(self.image_colors())
         return [(m["color"], hatch_masks.rasterize(m, image.shape)) for m in self.masks() if m["color"] in colors]
+
+    def image_colors(self):
+        image = self.data_handler.image_matrix
+        return [] if image is None else hatch_masks.image_colors(image, self.data_handler.color_counts())
 
     def current_color(self):
         data = self.gui.cluster_color_combobox.currentData()
@@ -299,7 +303,7 @@ class ClusteringManager(QtCore.QObject):
             return
         combo = self.gui.cluster_color_combobox
         keep = self.current_color()
-        colors = hatch_masks.image_colors(self.data_handler.image_matrix)
+        colors = self.image_colors()
         for mask in self.masks():  # colours with masks first: they are what the user works on
             if mask["color"] in colors:
                 colors.remove(mask["color"])
@@ -317,7 +321,7 @@ class ClusteringManager(QtCore.QObject):
     def _refresh_list(self):
         widget = self.gui.cluster_mask_list_widget
         selected = set(self.selected_rows())
-        colors = set(hatch_masks.image_colors(self.data_handler.image_matrix))
+        colors = set(self.image_colors())
         widget.blockSignals(True)
         widget.clear()
         counts = {}

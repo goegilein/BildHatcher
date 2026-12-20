@@ -74,9 +74,10 @@ def test_p69_undo_stack_is_limited_by_memory(app_components):
     from UndoRedo import ImageMatrixAction
     manager = app_components.data_handler.undo_manager
     manager.max_stack_bytes = 10 * 2 * 1_000_000  # room for 10 actions of 2 x 1 MB
-    big = np.zeros((1000, 250, 4), np.uint8)  # 1 MB
+    rng = np.random.default_rng(0)
+    noise = lambda: rng.integers(0, 256, (1000, 250, 4), np.uint8)  # 1 MB (noise: cannot be stored any smaller)
     for i in range(15):
-        manager.push_action(ImageMatrixAction(app_components.data_handler, app_components.gui, None, big, big, 1, 1,
+        manager.push_action(ImageMatrixAction(app_components.data_handler, app_components.gui, None, noise(), noise(), 1, 1,
                                               description=str(i)))
     assert [a.description for a in manager.undo_stack] == [str(i) for i in range(5, 15)]
 

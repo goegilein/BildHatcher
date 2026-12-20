@@ -3,6 +3,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets, sip
 import CustomUiElements
 from PyQt6.QtGui import QPainterPath, QPen, QBrush, QColor, QFont, QFontDatabase
 from PyQt6.QtWidgets import QGraphicsItem
+from core import image_doc
 from UndoRedo import TGAddOverlayAction, TGAddOverlaysAction, TGDeleteOverlayAction, TGTransformOverlayAction, TGImprintOverlaysAction
 import icons
 import theme
@@ -1195,10 +1196,9 @@ class TextGeometryOverlayManager:
 
         # 2. Get copy of current background image pixmap
         current_pixmap = self.gui.image_item.pixmap()
-        if current_pixmap.isNull():
+        if current_pixmap.isNull() or self.data_handler.image_matrix is None:
             return
-            
-        before_matrix = self.data_handler.image_matrix.copy() if self.data_handler.image_matrix is not None else None
+
         result_pixmap = current_pixmap.copy()
 
         # 3. Create painter on the copy to draw the overlays on it
@@ -1237,31 +1237,30 @@ class TextGeometryOverlayManager:
         self._update_overlay_list()
         self._update_ui_from_selected()
 
-        # 5. QPixmap -> QImage -> Numpy Array conversion to update the logical matrix
-        image = result_pixmap.toImage()
-        if image.format() != QtGui.QImage.Format.Format_RGBA8888:
-            image = image.convertToFormat(QtGui.QImage.Format.Format_RGBA8888)
+        # 5. The part of the pixmap that was painted on -> Numpy array -> the logical matrix
+        def pixels(image):
+            return np.frombuffer(image.constBits().asarray(image.sizeInBytes()), np.uint32).reshape(
+                image.height(), image.bytesPerLine() // 4)[:, :image.width()]
 
-        width = image.width()
-        height = image.height()
+        argb = QtGui.QImage.Format.Format_ARGB32_Premultiplied  # the format of the pixmap: no conversion
+        old, new = current_pixmap.toImage().convertToFormat(argb), result_pixmap.toImage().convertToFormat(argb)
+        box = image_doc.content_box(pixels(old) != pixels(new))
+        patches = []
+        if box is not None:
+            x0, y0, x1, y1 = box
+            part = new.copy(x0, y0, x1 - x0, y1 - y0).convertToFormat(QtGui.QImage.Format.Format_RGBA8888)
+            block = image_doc.normalize(pixels(part)[..., None].view(np.uint8))  # RGBA with binary alpha
+            patches.append((x0, y0, self.data_handler.image_matrix[y0:y1, x0:x1].copy(), block))
+            self.data_handler.patch_image([(x0, y0, block)])
 
-        ptr = image.bits()
-        ptr.setsize(height * width * 4)
-
-        # copy buffer so python owns the data
-        arr = np.frombuffer(ptr, np.uint8).reshape((height, width, 4)).copy()
-        
-        self.data_handler.image_matrix = arr  # RGBA; the data handler binarizes the alpha
-
-        after_matrix = self.data_handler.image_matrix.copy()
-        if self.undo_manager and before_matrix is not None:
+        if self.undo_manager:
             active_item = getattr(getattr(self.undo_manager, "image_controller", None), "active_image_item", None)
             if active_item is None and hasattr(self.gui, "images_ListWidget"):
                 active_item = self.gui.images_ListWidget.currentItem()
             action = TGImprintOverlaysAction(
-                self.data_handler, self.gui, getattr(self.undo_manager, "image_controller", None),
+                self.data_handler, getattr(self.undo_manager, "image_controller", None),
                 self, self.overlay_store,
-                before_matrix, after_matrix, overlays_to_imprint,
+                self.data_handler.image_matrix.shape, patches, overlays_to_imprint,
                 image_item=active_item,
                 description="Imprint Text/Geometry"
             )

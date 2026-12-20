@@ -26,6 +26,7 @@ class DataHandler:
         self.switching_document = False  # True while another image becomes active (image_shape_changed callbacks)
         self.machine_profile = machine.default_profile()  # core.machine.MachineProfile, chosen in the export tab
         self._displayed_shape = None
+        self._color_counts = None  # (image, its colour counts), see color_counts
         self.default_pixel_per_mm = 96/25.4  # Default pixel per mm value (96 DPI / 25.4 mm/inch)
         self.center_for_hatch = None
         self.contours_list=[]
@@ -47,6 +48,7 @@ class DataHandler:
         switching = document is not self.active_document
         self.active_document = document
         if document is None:
+            self._color_counts = None  # (it would keep the image in memory)
             self.gui.image_item.setPixmap(QPixmap())
             # _displayed_shape stays: the masks keep that size, so the next image (of another size) must fit them
             self.update_scene_rect()
@@ -71,6 +73,18 @@ class DataHandler:
             return
         self.active_document.image_matrix = image_doc.normalize(new_value)  # RGBA with binary alpha, see core/image_doc.py
         self.set_and_display_image()
+
+    def show_matrix(self, matrix):
+        """Like setting image_matrix, for an image that is normalized already: taken over without a copy."""
+        self.active_document.image_matrix = matrix
+        self.set_and_display_image()
+
+    def color_counts(self):
+        """image_doc.color_counts of the active image, counted once per image."""
+        image = self.image_matrix
+        if self._color_counts is None or self._color_counts[0] is not image:
+            self._color_counts = (image, image_doc.color_counts(image))
+        return self._color_counts[1]
 
     @property
     def image_matrix_original(self):
@@ -232,7 +246,7 @@ class DataHandler:
             if self.image_matrix is None:
                 return 0
             
-            return len(image_doc.color_counts(self.image_matrix)[0])  # opaque ones; the background is not a colour
+            return len(self.color_counts()[0])  # opaque ones; the background is not a colour
                 
         except Exception as e:
             log.exception("Error getting unique color count")
